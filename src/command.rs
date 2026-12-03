@@ -1,6 +1,8 @@
 use serde::Deserialize;
 use uuid::Uuid;
 
+use crate::daemon::GroupId;
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Envelope {
@@ -27,13 +29,13 @@ struct Mention {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct GroupInfo {
-    group_id: String,
+    group_id: GroupId,
     group_name: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Request {
-    pub group_id: String,
+    pub group_id: GroupId,
     pub group_name: String,
     pub requester: Uuid,
     pub command: Command,
@@ -49,7 +51,7 @@ pub enum Command {
 }
 
 impl Envelope {
-    pub fn group_id(&self) -> Option<&str> {
+    pub fn group_id(&self) -> Option<&GroupId> {
         let group = self.data_message.as_ref()?.group_info.as_ref()?;
         Some(&group.group_id)
     }

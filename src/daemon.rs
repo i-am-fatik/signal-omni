@@ -2,16 +2,22 @@ use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::mem;
 use std::os::unix::net::UnixStream;
+use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use serde::Deserialize;
+use serde::de::{DeserializeOwned, IgnoredAny};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::command::Envelope;
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct GroupId(String);
 
 #[derive(Debug)]
 pub struct Daemon {
@@ -22,15 +28,10 @@ pub struct Daemon {
     received: VecDeque<Envelope>,
 }
 
-#[derive(Deserialize)]
-struct ReceiveParams {
-    envelope: Envelope,
-}
-
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Group {
-    pub id: String,
+    pub id: GroupId,
     pub name: Option<String>,
     #[serde(rename = "groupInviteLink")]
     pub invite_link: Option<String>,
@@ -43,7 +44,37 @@ pub struct Member {
     pub uuid: Option<Uuid>,
 }
 
+#[derive(Debug)]
+pub struct NewGroup<'a> {
+    pub name: &'a str,
+    pub description: &'a str,
+    pub avatar: Option<&'a str>,
+    pub owner: Uuid,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreatedGroup {
+    group_id: GroupId,
+}
+
+#[derive(Deserialize)]
+struct Avatar {
+    data: String,
+}
+
+#[derive(Deserialize)]
+struct ReceiveParams {
+    envelope: Envelope,
+}
+
 impl Daemon {
+    pub fn connect(socket: &Path) -> Result<Self> {
+        let stream = UnixStream::connect(socket)
+            .with_context(|| format!("no signal-cli daemon listening at {}", socket.display()))?;
+        Self::new(stream)
+    }
+
     pub fn new(socket: UnixStream) -> Result<Self> {
         Ok(Self {
             reader: BufReader::new(socket.try_clone()?),
@@ -68,72 +99,64 @@ impl Daemon {
 
     pub fn update_profile(&mut self, name: &str, avatar_png: &[u8]) -> Result<()> {
         let avatar = format!("data:image/png;base64,{}", STANDARD.encode(avatar_png));
-        self.call(
+        self.tell(
             "updateProfile",
             &json!({ "givenName": name, "avatar": avatar }),
-        )?;
-        Ok(())
+        )
     }
 
-    pub fn send_to_group(&mut self, group_id: &str, text: &str) -> Result<()> {
-        self.call("send", &json!({ "groupId": group_id, "message": text }))?;
-        Ok(())
+    pub fn send_to_group(&mut self, group: &GroupId, text: &str) -> Result<()> {
+        self.tell("send", &json!({ "groupId": group, "message": text }))
     }
 
-    pub fn create_open_group(
-        &mut self,
-        name: &str,
-        owner: Uuid,
-        description: &str,
-        avatar: Option<&str>,
-    ) -> Result<String> {
-        let owner = owner.to_string();
-        let mut params = json!({ "name": name, "description": description, "members": [owner], "admin": [owner], "link": "enabled" });
-        if let Some(avatar) = avatar {
-            params["avatar"] = json!(avatar);
+    pub fn create_open_group(&mut self, group: &NewGroup) -> Result<GroupId> {
+        let owner = [group.owner];
+        let mut params = json!({ "name": group.name, "description": group.description, "members": owner, "admin": owner, "link": "enabled" });
+        if let Some(avatar) = group.avatar {
+            params["avatar"] = avatar.into();
         }
-        let created = self.call("updateGroup", &params)?;
-        created["groupId"]
-            .as_str()
-            .map(str::to_owned)
-            .context("updateGroup returned no groupId")
+        let created: CreatedGroup = self.ask("updateGroup", &params)?;
+        Ok(created.group_id)
     }
 
-    pub fn invite_link(&mut self, group_id: &str) -> Result<String> {
-        let groups = self.call("listGroups", &json!({ "groupId": [group_id] }))?;
-        groups[0]["groupInviteLink"]
-            .as_str()
-            .map(str::to_owned)
+    pub fn invite_link(&mut self, group: &GroupId) -> Result<String> {
+        let listed: Vec<Group> = self.ask("listGroups", &json!({ "groupId": [group] }))?;
+        listed
+            .into_iter()
+            .next()
+            .and_then(|listed_group| listed_group.invite_link)
             .context("the group has no invite link")
     }
 
-    pub fn group_avatar(&mut self, group_id: &str) -> Result<String> {
-        let avatar = self.call("getAvatar", &json!({ "groupId": group_id }))?;
-        avatar["data"]
-            .as_str()
-            .map(|base64| format!("data:application/octet-stream;base64,{base64}"))
-            .context("getAvatar returned no data")
+    pub fn group_avatar(&mut self, group: &GroupId) -> Result<String> {
+        let avatar: Avatar = self.ask("getAvatar", &json!({ "groupId": group }))?;
+        Ok(format!(
+            "data:application/octet-stream;base64,{}",
+            avatar.data
+        ))
     }
 
     pub fn groups(&mut self) -> Result<Vec<Group>> {
-        let groups = self.call("listGroups", &json!({}))?;
-        serde_json::from_value(groups).context("listGroups returned groups in an unknown shape")
+        self.ask("listGroups", &json!({}))
     }
 
-    pub fn lock_out(&mut self, group_id: &str, members: &[Uuid]) -> Result<()> {
-        self.call(
+    pub fn lock_out(&mut self, group: &GroupId, members: &[Uuid]) -> Result<()> {
+        self.tell(
             "updateGroup",
-            &json!({ "groupId": group_id, "removeMember": members, "link": "disabled" }),
-        )?;
+            &json!({ "groupId": group, "removeMember": members, "link": "disabled" }),
+        )
+    }
+
+    pub fn leave_and_delete(&mut self, group: &GroupId) -> Result<()> {
+        self.tell("quitGroup", &json!({ "groupId": group, "delete": true }))
+    }
+
+    fn tell(&mut self, method: &str, params: &Value) -> Result<()> {
+        self.ask::<IgnoredAny>(method, params)?;
         Ok(())
     }
 
-    pub fn leave_and_delete(&mut self, group_id: &str) -> Result<()> {
-        self.call("quitGroup", &json!({ "groupId": group_id, "delete": true }))?;
-        Ok(())
-    }
-
-    fn call(&mut self, method: &str, params: &Value) -> Result<Value> {
+    fn ask<T: DeserializeOwned>(&mut self, method: &str, params: &Value) -> Result<T> {
         self.last_request_id += 1;
         let id = self.last_request_id;
         let request = json!({ "jsonrpc": "2.0", "method": method, "params": params, "id": id });
@@ -149,7 +172,8 @@ impl Daemon {
             if let Some(error) = message.get("error") {
                 bail!("{method} failed: {error}");
             }
-            return Ok(message["result"].take());
+            return serde_json::from_value(message["result"].take())
+                .with_context(|| format!("{method} answered in an unknown shape"));
         }
     }
 
@@ -191,7 +215,7 @@ mod tests {
 
     use super::Daemon;
     use crate::command::{Command, Request};
-    use crate::fixture::{Line, MEMBER, OMNI, fake_daemon, group_message, sent};
+    use crate::fixture::{Line, MEMBER, OMNI, fake_daemon, group, group_message, sent};
 
     const SHORT_WAIT: Duration = Duration::from_millis(50);
 
@@ -205,7 +229,9 @@ mod tests {
             )),
             sent(),
         ]);
-        daemon.send_to_group("invented-group-id", "hello").unwrap();
+        daemon
+            .send_to_group(&group("invented-group-id"), "hello")
+            .unwrap();
         let envelope = daemon.next_envelope_within(SHORT_WAIT).unwrap().unwrap();
         let request = Request::addressed_to(OMNI, envelope).unwrap();
         assert_eq!(
@@ -234,7 +260,11 @@ mod tests {
         let (mut daemon, _fake) = fake_daemon(vec![Line::Error(
             json!({ "code": -1, "message": "invented refusal" }),
         )]);
-        assert!(daemon.send_to_group("invented-group-id", "hello").is_err());
+        assert!(
+            daemon
+                .send_to_group(&group("invented-group-id"), "hello")
+                .is_err()
+        );
     }
 
     #[test]
