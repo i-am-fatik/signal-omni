@@ -1,0 +1,23 @@
+[package]
+name = "omni"
+version = "0.1.2"
+edition = "2024"
+description = "Signal group bot that forks a conversation into a new open group"
+publish = false
+
+[dependencies]
+anyhow = "1"
+base64 = "0.23"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["serde"] }
+
+[lints.rust]
+missing_debug_implementations = "warn"
+unsafe_code = "forbid"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+allow_attributes_without_reason = "warn"
+clone_on_ref_ptr = "warn"
+unused_result_ok = "warn"
