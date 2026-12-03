@@ -77,17 +77,15 @@ fn description(origin_name: &str, origin_link: Option<&str>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-
     use serde_json::{Value, json};
 
     use super::*;
     use crate::command::Command;
     use crate::fixture::{
         FORKED_GROUP_ID, FORKED_INVITE_LINK, Line, MEMBER, NOW, ORIGIN_AVATAR_BASE64,
-        ORIGIN_GROUP_ID, ORIGIN_INVITE_LINK, empty_record, failed, fork_record_file,
-        forked_group_created, forked_group_link, group_id, listed_group, methods, omni_with,
-        params_of, request, sent, settings,
+        ORIGIN_GROUP_ID, ORIGIN_INVITE_LINK, empty_record, failed, forked_group_created,
+        forked_group_link, group_id, listed_group, methods, omni_with, params_of, request, sent,
+        settings,
     };
     use crate::fork_record::ForkRecord;
 
@@ -277,9 +275,7 @@ mod tests {
 
     #[test]
     fn list_names_only_the_open_forks_of_the_asking_group_by_name() {
-        let path = fork_record_file();
-        fs::write(&path, r#"{"invented-earlier-fork-id": 100}"#).unwrap();
-        let mut record = ForkRecord::load(&path).unwrap();
+        let mut record = empty_record();
         for fork in [
             "invented-train-fork-id",
             FORKED_GROUP_ID,
@@ -327,12 +323,6 @@ mod tests {
                 listed_group(
                     "invented-running-fork-id",
                     "(Race) Running club",
-                    None,
-                    true,
-                ),
-                listed_group(
-                    "invented-earlier-fork-id",
-                    "(Earlier) Climbing crew",
                     None,
                     true,
                 ),

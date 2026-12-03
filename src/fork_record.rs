@@ -17,34 +17,14 @@ pub struct ForkRecord {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Entry {
-    origin: Option<GroupId>,
+    origin: GroupId,
     last_activity: u64,
     closed: bool,
 }
 
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum StoredEntry {
-    Full(Entry),
-    BareLastActivity(u64),
-}
-
-impl From<StoredEntry> for Entry {
-    fn from(stored: StoredEntry) -> Self {
-        match stored {
-            StoredEntry::Full(entry) => entry,
-            StoredEntry::BareLastActivity(last_activity) => Self {
-                origin: None,
-                last_activity,
-                closed: false,
-            },
-        }
-    }
-}
-
 impl ForkRecord {
     pub fn load(path: &Path) -> Result<Self> {
-        let stored: BTreeMap<GroupId, StoredEntry> = match fs::read(path) {
+        let entries = match fs::read(path) {
             Ok(bytes) => serde_json::from_slice(&bytes)
                 .with_context(|| format!("{} is not a fork record", path.display()))?,
             Err(error) if error.kind() == ErrorKind::NotFound => BTreeMap::new(),
@@ -52,10 +32,6 @@ impl ForkRecord {
                 return Err(error).with_context(|| format!("cannot read {}", path.display()));
             }
         };
-        let entries = stored
-            .into_iter()
-            .map(|(group_id, entry)| (group_id, entry.into()))
-            .collect();
         Ok(Self {
             path: path.to_owned(),
             entries,
@@ -77,12 +53,12 @@ impl ForkRecord {
     pub fn is_open_fork_of(&self, group_id: &GroupId, origin: &GroupId) -> bool {
         self.entries
             .get(group_id)
-            .is_some_and(|entry| !entry.closed && entry.origin.as_ref() == Some(origin))
+            .is_some_and(|entry| !entry.closed && entry.origin == *origin)
     }
 
     pub fn add(&mut self, fork: &GroupId, origin: &GroupId, now: u64) {
         let entry = Entry {
-            origin: Some(origin.clone()),
+            origin: origin.clone(),
             last_activity: now,
             closed: false,
         };
@@ -123,8 +99,6 @@ impl ForkRecord {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::Value;
-
     use super::*;
     use crate::fixture::{
         FORKED_GROUP_ID, ORIGIN_GROUP_ID, empty_record, fork_record_file, group_id,
@@ -162,20 +136,5 @@ mod tests {
         record.renew(&group_id(ORIGIN_GROUP_ID), 300);
         assert_eq!(record.open_forks(), [(group_id(FORKED_GROUP_ID), 300)]);
         assert!(!record.is_fork(&group_id(ORIGIN_GROUP_ID)));
-    }
-
-    #[test]
-    fn a_record_in_the_earlier_shape_loads_without_origin_and_saves_in_the_new_one() {
-        let path = fork_record_file();
-        fs::write(&path, r#"{"invented-id": 100}"#).unwrap();
-        let mut record = ForkRecord::load(&path).unwrap();
-        assert_eq!(record.open_forks(), [(group_id("invented-id"), 100)]);
-        assert!(!record.is_open_fork_of(&group_id("invented-id"), &group_id(ORIGIN_GROUP_ID)));
-        record.renew(&group_id("invented-id"), 100);
-        let saved: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-        assert_eq!(
-            saved,
-            serde_json::json!({ "invented-id": { "origin": null, "lastActivity": 100, "closed": false } })
-        );
     }
 }
