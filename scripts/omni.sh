@@ -42,8 +42,7 @@ start_daemon() {
     daemon=$!
     trap stop_daemon EXIT
     trap 'exit 130' INT TERM
-    local attempt
-    for attempt in $(seq 150); do
+    for _ in $(seq 150); do
         [ -S "$socket" ] && return 0
         kill -0 "$daemon" 2>/dev/null || die "the signal-cli daemon stopped before opening $socket"
         sleep 0.2
@@ -60,7 +59,7 @@ stop_daemon() {
 }
 
 alnum_lowercase() {
-    LC_ALL=C tr -cd 'A-Za-z0-9' | tr 'A-Z' 'a-z'
+    LC_ALL=C tr -cd 'A-Za-z0-9' | tr '[:upper:]' '[:lower:]'
 }
 
 strip_whitespace() {
