@@ -23,6 +23,18 @@ pub const FORKED_INVITE_LINK: &str = "https://signal.group/#invented-forked-invi
 pub const ORIGIN_INVITE_LINK: &str = "https://signal.group/#invented-origin-invite-link";
 pub const ORIGIN_AVATAR_BASE64: &str = "aW52ZW50ZWQgcGljdHVyZQ==";
 
+#[derive(Debug)]
+pub enum Line {
+    Result(Value),
+    Error(Value),
+    Notification(Value),
+}
+
+#[derive(Debug)]
+pub struct FakeDaemon {
+    peer: UnixStream,
+}
+
 pub fn direct_message(source: Uuid, text: &str, mentions: &[(Uuid, usize)]) -> Value {
     let mentions: Vec<Value> = mentions
         .iter()
@@ -125,20 +137,12 @@ pub fn fork_record_file() -> PathBuf {
     folder.join(format!("{}-{number}.json", process::id()))
 }
 
-#[derive(Debug)]
-pub enum Line {
-    Result(Value),
-    Error(Value),
-    Notification(Value),
-}
-
 pub fn sent() -> Line {
     Line::Result(json!({ "timestamp": 1 }))
 }
 
-#[derive(Debug)]
-pub struct FakeDaemon {
-    peer: UnixStream,
+pub fn failed() -> Line {
+    Line::Error(json!({ "code": -1, "message": "invented failure" }))
 }
 
 pub fn fake_daemon(script: Vec<Line>) -> (Daemon, FakeDaemon) {

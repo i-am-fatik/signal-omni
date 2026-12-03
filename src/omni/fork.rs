@@ -8,9 +8,9 @@ const GROUP_NAME_MAX_CHARS: usize = 32;
 const NO_OPEN_FORKS: &str = "This group has no open forks.";
 
 impl Omni {
-    pub fn fork(&mut self, request: &Request, topic: &str, now: u64) -> Result<()> {
+    pub(super) fn fork(&mut self, request: &Request, topic: &str, now: u64) -> Result<()> {
         let name = fork_name(topic, &request.group_name);
-        let announcement = match self.open_fork(&name, request, now) {
+        let announcement = match self.create_fork(&name, request, now) {
             Ok(link) => format!("Forked into {name}: {link}"),
             Err(error) => {
                 eprintln!("fork into {name} failed: {error:#}");
@@ -20,7 +20,7 @@ impl Omni {
         self.daemon.send_to_group(&request.group_id, &announcement)
     }
 
-    pub fn list(&mut self, origin: &GroupId) -> Result<()> {
+    pub(super) fn list(&mut self, origin: &GroupId) -> Result<()> {
         let mut open_forks: Vec<Group> = self
             .daemon
             .groups()?
@@ -46,7 +46,7 @@ impl Omni {
         self.daemon.send_to_group(origin, &reply)
     }
 
-    fn open_fork(&mut self, name: &str, request: &Request, now: u64) -> Result<String> {
+    fn create_fork(&mut self, name: &str, request: &Request, now: u64) -> Result<String> {
         let origin = &request.group_id;
         let origin_link = self.daemon.invite_link(origin).ok();
         let origin_avatar = self.daemon.group_avatar(origin).ok();
@@ -85,9 +85,9 @@ mod tests {
     use crate::command::Command;
     use crate::fixture::{
         FORKED_GROUP_ID, FORKED_INVITE_LINK, Line, MEMBER, NOW, ORIGIN_AVATAR_BASE64,
-        ORIGIN_GROUP_ID, ORIGIN_INVITE_LINK, empty_record, fork_record_file, forked_group_created,
-        forked_group_link, group_id, listed_group, methods, omni_with, params_of, request, sent,
-        settings,
+        ORIGIN_GROUP_ID, ORIGIN_INVITE_LINK, empty_record, failed, fork_record_file,
+        forked_group_created, forked_group_link, group_id, listed_group, methods, omni_with,
+        params_of, request, sent, settings,
     };
     use crate::fork_record::ForkRecord;
 
@@ -123,10 +123,6 @@ mod tests {
 
     fn origin_without_avatar() -> Line {
         Line::Error(json!({ "code": -1, "message": "Could not find avatar" }))
-    }
-
-    fn invented_failure() -> Line {
-        Line::Error(json!({ "code": -32603, "message": "invented failure" }))
     }
 
     #[test]
@@ -212,8 +208,8 @@ mod tests {
     #[test]
     fn an_origin_that_cannot_be_read_still_gets_its_fork() {
         let (calls, _) = forked(vec![
-            invented_failure(),
-            invented_failure(),
+            failed(),
+            failed(),
             forked_group_created(),
             forked_group_link(),
             sent(),
@@ -232,7 +228,7 @@ mod tests {
         let (calls, record) = forked(vec![
             origin_without_link(),
             origin_without_avatar(),
-            invented_failure(),
+            failed(),
             sent(),
         ]);
         assert_eq!(
@@ -251,7 +247,7 @@ mod tests {
             origin_without_link(),
             origin_without_avatar(),
             forked_group_created(),
-            invented_failure(),
+            failed(),
             sent(),
         ]);
         assert_eq!(

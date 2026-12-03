@@ -111,7 +111,13 @@ impl Daemon {
 
     pub fn create_open_group(&mut self, new_group: &NewGroup) -> Result<GroupId> {
         let owner = [new_group.owner];
-        let mut params = json!({ "name": new_group.name, "description": new_group.description, "members": owner, "admin": owner, "link": "enabled" });
+        let mut params = json!({
+            "name": new_group.name,
+            "description": new_group.description,
+            "members": owner,
+            "admin": owner,
+            "link": "enabled"
+        });
         if let Some(avatar) = new_group.avatar {
             params["avatar"] = avatar.into();
         }
@@ -215,7 +221,7 @@ mod tests {
 
     use super::Daemon;
     use crate::command::{Command, Request};
-    use crate::fixture::{Line, MEMBER, OMNI, fake_daemon, group_id, group_message, sent};
+    use crate::fixture::{Line, MEMBER, OMNI, failed, fake_daemon, group_id, group_message, sent};
 
     const SHORT_WAIT: Duration = Duration::from_millis(50);
 
@@ -257,9 +263,7 @@ mod tests {
 
     #[test]
     fn a_refused_call_is_an_error() {
-        let (mut daemon, _fake) = fake_daemon(vec![Line::Error(
-            json!({ "code": -1, "message": "invented refusal" }),
-        )]);
+        let (mut daemon, _fake) = fake_daemon(vec![failed()]);
         assert!(
             daemon
                 .send_to_group(&group_id("invented-group-id"), "hello")

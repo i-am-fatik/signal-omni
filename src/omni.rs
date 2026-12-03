@@ -110,7 +110,7 @@ mod tests {
 
     use super::*;
     use crate::fixture::{
-        Line, MEMBER, NOW, ORIGIN_GROUP_ID, empty_record, envelope, fork_record_file,
+        Line, MEMBER, NOW, ORIGIN_GROUP_ID, empty_record, envelope, failed, fork_record_file,
         forked_group_created, forked_group_link, group_id, group_message, methods, omni_with,
         request, sent, settings,
     };
@@ -156,10 +156,9 @@ mod tests {
     }
 
     fn fork_created() -> Vec<Line> {
-        let unreadable = || Line::Error(json!({ "code": -1, "message": "invented failure" }));
         vec![
-            unreadable(),
-            unreadable(),
+            failed(),
+            failed(),
             forked_group_created(),
             forked_group_link(),
             sent(),

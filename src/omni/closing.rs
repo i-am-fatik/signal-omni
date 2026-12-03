@@ -10,12 +10,12 @@ const CHECK_EVERY: Duration = Duration::from_hours(1);
 const IDLE_LIMIT: Duration = Duration::from_hours(7 * 24);
 const CLOSING_NOTICE: &str = "This fork was quiet for 7 days and is closed.";
 
-pub fn check_due(last_check: Option<u64>, now: u64) -> bool {
+pub(super) fn check_due(last_check: Option<u64>, now: u64) -> bool {
     last_check.is_none_or(|last| Duration::from_secs(now.saturating_sub(last)) > CHECK_EVERY)
 }
 
 impl Omni {
-    pub fn close_finished_forks(&mut self, now: u64) -> Result<()> {
+    pub(super) fn close_finished_forks(&mut self, now: u64) -> Result<()> {
         let groups = self.daemon.groups()?;
         for (fork, last_activity) in self.record.open_forks() {
             let Some(group) = groups
@@ -70,7 +70,7 @@ mod tests {
     use super::*;
     use crate::fixture::{
         FORKED_GROUP_ID, Line, MEMBER, NOW, OMNI, ORIGIN_GROUP_ID, OTHER_MEMBER, empty_record,
-        group_id, methods, omni_with, settings,
+        failed, group_id, listed_group, methods, omni_with, settings,
     };
     use crate::fork_record::ForkRecord;
     use crate::omni::Settings;
@@ -86,11 +86,12 @@ mod tests {
     }
 
     fn listed_with_members(group_id: &str, is_member: bool, members: &[Uuid]) -> Value {
-        let members: Vec<Value> = members
+        let mut group = listed_group(group_id, "(Bavaria trip) Climbing crew", None, is_member);
+        group["members"] = members
             .iter()
             .map(|uuid| json!({ "number": null, "uuid": uuid, "isAdmin": true }))
             .collect();
-        json!({ "id": group_id, "isMember": is_member, "members": members })
+        group
     }
 
     fn checked_with(
@@ -255,7 +256,7 @@ mod tests {
                     &[OMNI, MEMBER]
                 )])),
                 Line::Result(json!({ "timestamp": 1 })),
-                Line::Error(json!({ "code": -1, "message": "invented refusal" })),
+                failed(),
                 Line::Result(json!({ "timestamp": 3 })),
             ],
         );
