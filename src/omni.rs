@@ -6,7 +6,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anyhow::Result;
 use uuid::Uuid;
 
-use crate::Settings;
 use crate::command::{Command, Envelope, Request};
 use crate::daemon::Daemon;
 use crate::fork_record::ForkRecord;
@@ -27,22 +26,25 @@ const NESTED_FORK_REFUSAL: &str =
     "This group is already a fork. Fork from the original group instead.";
 
 #[derive(Debug)]
+pub struct Settings {
+    pub account: Uuid,
+    pub allow_nested_forks: bool,
+    pub close_idle_forks: bool,
+}
+
+#[derive(Debug)]
 pub struct Omni {
     daemon: Daemon,
     record: ForkRecord,
-    account: Uuid,
-    allow_nested_forks: bool,
-    close_idle_forks: bool,
+    settings: Settings,
 }
 
 impl Omni {
-    pub fn new(daemon: Daemon, record: ForkRecord, settings: &Settings) -> Self {
+    pub fn new(daemon: Daemon, record: ForkRecord, settings: Settings) -> Self {
         Self {
             daemon,
             record,
-            account: settings.account,
-            allow_nested_forks: settings.allow_nested_forks,
-            close_idle_forks: settings.close_idle_forks,
+            settings,
         }
     }
 
@@ -67,10 +69,10 @@ impl Omni {
 
     fn receive(&mut self, envelope: Envelope) {
         let now = unix_now();
-        if let Some(group) = envelope.group_id() {
-            self.record.renew(group, now);
+        if let Some(group_id) = envelope.group_id() {
+            self.record.renew(group_id, now);
         }
-        if let Some(request) = Request::addressed_to(self.account, envelope)
+        if let Some(request) = Request::addressed_to(self.settings.account, envelope)
             && let Err(error) = self.answer(&request, now)
         {
             eprintln!("answering a command failed: {error:#}");
@@ -78,18 +80,20 @@ impl Omni {
     }
 
     fn answer(&mut self, request: &Request, now: u64) -> Result<()> {
-        let group = &request.group_id;
+        let group_id = &request.group_id;
         match &request.command {
-            Command::Help => self.daemon.send_to_group(group, HELP),
+            Command::Help => self.daemon.send_to_group(group_id, HELP),
             Command::Unknown { word } => self
                 .daemon
-                .send_to_group(group, &format!("{word} is not a command.\n\n{HELP}")),
-            Command::ForkWithoutTopic => self.daemon.send_to_group(group, FORK_NEEDS_TOPIC),
-            Command::Fork { .. } if self.record.is_fork(group) && !self.allow_nested_forks => {
-                self.daemon.send_to_group(group, NESTED_FORK_REFUSAL)
+                .send_to_group(group_id, &format!("{word} is not a command.\n\n{HELP}")),
+            Command::ForkWithoutTopic => self.daemon.send_to_group(group_id, FORK_NEEDS_TOPIC),
+            Command::Fork { .. }
+                if self.record.is_fork(group_id) && !self.settings.allow_nested_forks =>
+            {
+                self.daemon.send_to_group(group_id, NESTED_FORK_REFUSAL)
             }
             Command::Fork { topic } => self.fork(request, topic, now),
-            Command::List => self.list(group),
+            Command::List => self.list(group_id),
         }
     }
 }
@@ -106,16 +110,16 @@ mod tests {
 
     use super::*;
     use crate::fixture::{
-        Line, MEMBER, NOW, ORIGIN_GROUP_ID, empty_record, envelope, forked_group_created,
-        forked_group_link, forks_file, group, group_message, methods, omni_with, request, sent,
-        settings,
+        Line, MEMBER, NOW, ORIGIN_GROUP_ID, empty_record, envelope, fork_record_file,
+        forked_group_created, forked_group_link, group_id, group_message, methods, omni_with,
+        request, sent, settings,
     };
 
     const GRANDPARENT_GROUP_ID: &str = "invented-grandparent-group-id";
 
     fn answered_in(
         record: ForkRecord,
-        settings: &Settings,
+        settings: Settings,
         command: Command,
         script: Vec<Line>,
     ) -> (Vec<(String, Value)>, ForkRecord) {
@@ -125,7 +129,7 @@ mod tests {
     }
 
     fn answered(command: Command) -> Vec<(String, Value)> {
-        answered_in(empty_record(), &settings(), command, vec![sent()]).0
+        answered_in(empty_record(), settings(), command, vec![sent()]).0
     }
 
     fn train_tickets() -> Command {
@@ -136,7 +140,11 @@ mod tests {
 
     fn record_where_this_group_is_a_fork() -> ForkRecord {
         let mut record = empty_record();
-        record.add(&group(ORIGIN_GROUP_ID), &group(GRANDPARENT_GROUP_ID), NOW);
+        record.add(
+            &group_id(ORIGIN_GROUP_ID),
+            &group_id(GRANDPARENT_GROUP_ID),
+            NOW,
+        );
         record
     }
 
@@ -205,22 +213,26 @@ mod tests {
     fn forking_a_fork_is_refused_with_no_other_call() {
         let (calls, record) = answered_in(
             record_where_this_group_is_a_fork(),
-            &settings(),
+            settings(),
             train_tickets(),
             vec![sent()],
         );
         assert_eq!(calls, refused());
-        assert_eq!(record.open_forks(), [(group(ORIGIN_GROUP_ID), NOW)]);
+        assert_eq!(record.open_forks(), [(group_id(ORIGIN_GROUP_ID), NOW)]);
     }
 
     #[test]
     fn a_closed_fork_is_still_refused_after_a_restart() {
-        let path = forks_file();
+        let path = fork_record_file();
         let mut record = ForkRecord::load(&path).unwrap();
-        record.add(&group(ORIGIN_GROUP_ID), &group(GRANDPARENT_GROUP_ID), NOW);
-        record.mark_closed(&group(ORIGIN_GROUP_ID));
+        record.add(
+            &group_id(ORIGIN_GROUP_ID),
+            &group_id(GRANDPARENT_GROUP_ID),
+            NOW,
+        );
+        record.mark_closed(&group_id(ORIGIN_GROUP_ID));
         let restarted = ForkRecord::load(&path).unwrap();
-        let (calls, _) = answered_in(restarted, &settings(), train_tickets(), vec![sent()]);
+        let (calls, _) = answered_in(restarted, settings(), train_tickets(), vec![sent()]);
         assert_eq!(calls, refused());
     }
 
@@ -234,7 +246,7 @@ mod tests {
             (record_where_this_group_is_a_fork(), nested_allowed),
             (empty_record(), settings()),
         ] {
-            let (calls, _) = answered_in(record, &settings, train_tickets(), fork_created());
+            let (calls, _) = answered_in(record, settings, train_tickets(), fork_created());
             assert_eq!(
                 methods(&calls),
                 [
@@ -251,13 +263,13 @@ mod tests {
     #[test]
     fn list_is_answered_from_one_group_listing() {
         let script = vec![Line::Result(json!([])), sent()];
-        let (calls, _) = answered_in(empty_record(), &settings(), Command::List, script);
+        let (calls, _) = answered_in(empty_record(), settings(), Command::List, script);
         assert_eq!(methods(&calls), ["listGroups", "send"]);
     }
 
     #[test]
     fn a_message_in_a_recorded_fork_renews_it() {
-        let (mut omni, _fake) = omni_with(record_where_this_group_is_a_fork(), &settings(), vec![]);
+        let (mut omni, _fake) = omni_with(record_where_this_group_is_a_fork(), settings(), vec![]);
         omni.receive(envelope(&group_message(MEMBER, "see you there", &[])));
         assert!(omni.record.open_forks()[0].1 > NOW);
     }

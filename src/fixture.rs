@@ -8,11 +8,10 @@ use std::{fs, process};
 use serde_json::{Value, json};
 use uuid::{Uuid, uuid};
 
-use crate::Settings;
 use crate::command::{Command, Envelope, Request};
 use crate::daemon::{Daemon, GroupId};
 use crate::fork_record::ForkRecord;
-use crate::omni::Omni;
+use crate::omni::{Omni, Settings};
 
 pub const NOW: u64 = 1_700_000_000;
 pub const OMNI: Uuid = uuid!("00000000-0000-4000-8000-00000000a001");
@@ -71,13 +70,13 @@ pub fn envelope(notification: &Value) -> Envelope {
     serde_json::from_value(notification["params"]["envelope"].clone()).unwrap()
 }
 
-pub fn group(id: &str) -> GroupId {
+pub fn group_id(id: &str) -> GroupId {
     serde_json::from_value(json!(id)).unwrap()
 }
 
 pub fn request(command: Command) -> Request {
     Request {
-        group_id: group(ORIGIN_GROUP_ID),
+        group_id: group_id(ORIGIN_GROUP_ID),
         group_name: "Climbing crew".to_owned(),
         requester: MEMBER,
         command,
@@ -89,16 +88,14 @@ pub fn settings() -> Settings {
         account: OMNI,
         allow_nested_forks: false,
         close_idle_forks: false,
-        socket: PathBuf::from("invented-socket"),
-        fork_record: PathBuf::from("invented-forks.json"),
     }
 }
 
 pub fn empty_record() -> ForkRecord {
-    ForkRecord::load(&forks_file()).unwrap()
+    ForkRecord::load(&fork_record_file()).unwrap()
 }
 
-pub fn omni_with(record: ForkRecord, settings: &Settings, script: Vec<Line>) -> (Omni, FakeDaemon) {
+pub fn omni_with(record: ForkRecord, settings: Settings, script: Vec<Line>) -> (Omni, FakeDaemon) {
     let (daemon, fake) = fake_daemon(script);
     (Omni::new(daemon, record, settings), fake)
 }
@@ -120,7 +117,7 @@ pub fn forked_group_link() -> Line {
     )]))
 }
 
-pub fn forks_file() -> PathBuf {
+pub fn fork_record_file() -> PathBuf {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/test-fork-records");
     fs::create_dir_all(&folder).unwrap();

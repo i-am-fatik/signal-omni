@@ -85,8 +85,9 @@ mod tests {
     use crate::command::Command;
     use crate::fixture::{
         FORKED_GROUP_ID, FORKED_INVITE_LINK, Line, MEMBER, NOW, ORIGIN_AVATAR_BASE64,
-        ORIGIN_GROUP_ID, ORIGIN_INVITE_LINK, empty_record, forked_group_created, forked_group_link,
-        forks_file, group, listed_group, methods, omni_with, params_of, request, sent, settings,
+        ORIGIN_GROUP_ID, ORIGIN_INVITE_LINK, empty_record, fork_record_file, forked_group_created,
+        forked_group_link, group_id, listed_group, methods, omni_with, params_of, request, sent,
+        settings,
     };
     use crate::fork_record::ForkRecord;
 
@@ -97,7 +98,7 @@ mod tests {
     }
 
     fn forked(script: Vec<Line>) -> (Vec<(String, Value)>, ForkRecord) {
-        let (mut omni, fake) = omni_with(empty_record(), &settings(), script);
+        let (mut omni, fake) = omni_with(empty_record(), settings(), script);
         omni.fork(&fork_request(), "Bavaria trip", NOW).unwrap();
         (fake.calls(omni.daemon), omni.record)
     }
@@ -191,7 +192,7 @@ mod tests {
                 ),
             ]
         );
-        assert_eq!(record.open_forks(), [(group(FORKED_GROUP_ID), NOW)]);
+        assert_eq!(record.open_forks(), [(group_id(FORKED_GROUP_ID), NOW)]);
     }
 
     #[test]
@@ -273,14 +274,14 @@ mod tests {
 
     fn listed(record: ForkRecord, groups: Vec<Value>) -> Vec<(String, Value)> {
         let script = vec![Line::Result(Value::Array(groups)), sent()];
-        let (mut omni, fake) = omni_with(record, &settings(), script);
-        omni.list(&group(ORIGIN_GROUP_ID)).unwrap();
+        let (mut omni, fake) = omni_with(record, settings(), script);
+        omni.list(&group_id(ORIGIN_GROUP_ID)).unwrap();
         fake.calls(omni.daemon)
     }
 
     #[test]
     fn list_names_only_the_open_forks_of_the_asking_group_by_name() {
-        let path = forks_file();
+        let path = fork_record_file();
         fs::write(&path, r#"{"invented-earlier-fork-id": 100}"#).unwrap();
         let mut record = ForkRecord::load(&path).unwrap();
         for fork in [
@@ -290,12 +291,12 @@ mod tests {
             "invented-closed-fork-id",
             "invented-left-fork-id",
         ] {
-            record.add(&group(fork), &group(ORIGIN_GROUP_ID), NOW);
+            record.add(&group_id(fork), &group_id(ORIGIN_GROUP_ID), NOW);
         }
-        record.mark_closed(&group("invented-closed-fork-id"));
+        record.mark_closed(&group_id("invented-closed-fork-id"));
         record.add(
-            &group("invented-running-fork-id"),
-            &group("invented-running-club-id"),
+            &group_id("invented-running-fork-id"),
+            &group_id("invented-running-club-id"),
             NOW,
         );
         let train_link = "https://signal.group/#invented-train-invite-link";

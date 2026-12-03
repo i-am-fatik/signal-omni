@@ -9,45 +9,29 @@ use std::env::{self, VarError};
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
-use uuid::Uuid;
 
 use crate::daemon::Daemon;
 use crate::fork_record::ForkRecord;
-use crate::omni::Omni;
-
-#[derive(Debug)]
-struct Settings {
-    account: Uuid,
-    allow_nested_forks: bool,
-    close_idle_forks: bool,
-    socket: PathBuf,
-    fork_record: PathBuf,
-}
+use crate::omni::{Omni, Settings};
 
 fn main() -> Result<()> {
-    let settings = Settings::from_env()?;
-    let record = ForkRecord::load(&settings.fork_record)?;
-    let daemon = Daemon::connect(&settings.socket)?;
-    Omni::new(daemon, record, &settings).run()
-}
-
-impl Settings {
-    fn from_env() -> Result<Self> {
-        Ok(Self {
-            account: env::var("OMNI_ACCOUNT")
-                .context("set OMNI_ACCOUNT to the service account's Account Key")?
-                .parse()
-                .context("OMNI_ACCOUNT is not an Account Key")?,
-            allow_nested_forks: switched_on(env::var("OMNI_ALLOW_NESTED_FORKS"))
-                .context("OMNI_ALLOW_NESTED_FORKS")?,
-            close_idle_forks: switched_on(env::var("OMNI_CLOSE_IDLE_FORKS"))
-                .context("OMNI_CLOSE_IDLE_FORKS")?,
-            socket: env::var_os("OMNI_SOCKET").map_or_else(default_socket, PathBuf::from),
-            fork_record: env::var_os("OMNI_FORKS")
-                .map(PathBuf::from)
-                .context("set OMNI_FORKS to the file that records the forks")?,
-        })
-    }
+    let settings = Settings {
+        account: env::var("OMNI_ACCOUNT")
+            .context("set OMNI_ACCOUNT to the service account's Account Key")?
+            .parse()
+            .context("OMNI_ACCOUNT is not an Account Key")?,
+        allow_nested_forks: switched_on(env::var("OMNI_ALLOW_NESTED_FORKS"))
+            .context("OMNI_ALLOW_NESTED_FORKS")?,
+        close_idle_forks: switched_on(env::var("OMNI_CLOSE_IDLE_FORKS"))
+            .context("OMNI_CLOSE_IDLE_FORKS")?,
+    };
+    let socket = env::var_os("OMNI_SOCKET").map_or_else(default_socket, PathBuf::from);
+    let fork_record_file = env::var_os("OMNI_FORKS")
+        .map(PathBuf::from)
+        .context("set OMNI_FORKS to the file that records the forks")?;
+    let record = ForkRecord::load(&fork_record_file)?;
+    let daemon = Daemon::connect(&socket)?;
+    Omni::new(daemon, record, settings).run()
 }
 
 fn switched_on(setting: Result<String, VarError>) -> Result<bool> {

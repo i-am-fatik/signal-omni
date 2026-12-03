@@ -25,11 +25,11 @@ impl Omni {
                 self.record.mark_closed(&fork);
                 continue;
             };
-            let others = members_other_than(self.account, group);
+            let others = members_other_than(self.settings.account, group);
             let quiet_for = Duration::from_secs(now.saturating_sub(last_activity));
             if others.is_empty() {
                 self.leave(&fork);
-            } else if self.close_idle_forks && quiet_for >= IDLE_LIMIT {
+            } else if self.settings.close_idle_forks && quiet_for >= IDLE_LIMIT {
                 self.close(&fork, &others);
             }
         }
@@ -68,24 +68,24 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::Settings;
     use crate::fixture::{
         FORKED_GROUP_ID, Line, MEMBER, NOW, OMNI, ORIGIN_GROUP_ID, OTHER_MEMBER, empty_record,
-        group, methods, omni_with, settings,
+        group_id, methods, omni_with, settings,
     };
     use crate::fork_record::ForkRecord;
+    use crate::omni::Settings;
 
     const DAY: u64 = 24 * 60 * 60;
 
     fn record_with(recorded: &[(&str, u64)]) -> ForkRecord {
         let mut record = empty_record();
         for (fork, last_activity) in recorded {
-            record.add(&group(fork), &group(ORIGIN_GROUP_ID), *last_activity);
+            record.add(&group_id(fork), &group_id(ORIGIN_GROUP_ID), *last_activity);
         }
         record
     }
 
-    fn listed(group_id: &str, is_member: bool, members: &[Uuid]) -> Value {
+    fn listed_with_members(group_id: &str, is_member: bool, members: &[Uuid]) -> Value {
         let members: Vec<Value> = members
             .iter()
             .map(|uuid| json!({ "number": null, "uuid": uuid, "isAdmin": true }))
@@ -94,8 +94,8 @@ mod tests {
     }
 
     fn checked_with(
-        settings: &Settings,
         record: ForkRecord,
+        settings: Settings,
         script: Vec<Line>,
     ) -> (Vec<(String, Value)>, ForkRecord) {
         let (mut omni, fake) = omni_with(record, settings, script);
@@ -108,7 +108,7 @@ mod tests {
             close_idle_forks: true,
             ..settings()
         };
-        checked_with(&idle_closing_on, record, script)
+        checked_with(record, idle_closing_on, script)
     }
 
     fn listing() -> (String, Value) {
@@ -126,7 +126,7 @@ mod tests {
     fn a_fork_the_service_is_no_longer_in_is_closed_without_a_call() {
         let (calls, record) = checked(
             record_with(&[(FORKED_GROUP_ID, NOW), ("invented-vanished-fork-id", NOW)]),
-            vec![Line::Result(json!([listed(
+            vec![Line::Result(json!([listed_with_members(
                 FORKED_GROUP_ID,
                 false,
                 &[MEMBER]
@@ -134,7 +134,7 @@ mod tests {
         );
         assert_eq!(methods(&calls), ["listGroups"]);
         assert!(record.open_forks().is_empty());
-        assert!(record.is_fork(&group(FORKED_GROUP_ID)));
+        assert!(record.is_fork(&group_id(FORKED_GROUP_ID)));
     }
 
     #[test]
@@ -142,7 +142,7 @@ mod tests {
         let (calls, record) = checked(
             record_with(&[(FORKED_GROUP_ID, NOW)]),
             vec![
-                Line::Result(json!([listed(FORKED_GROUP_ID, true, &[OMNI])])),
+                Line::Result(json!([listed_with_members(FORKED_GROUP_ID, true, &[OMNI])])),
                 Line::Result(json!({ "timestamp": 1 })),
             ],
         );
@@ -157,7 +157,7 @@ mod tests {
             ]
         );
         assert!(record.open_forks().is_empty());
-        assert!(record.is_fork(&group(FORKED_GROUP_ID)));
+        assert!(record.is_fork(&group_id(FORKED_GROUP_ID)));
     }
 
     #[test]
@@ -165,7 +165,7 @@ mod tests {
         let (calls, record) = checked(
             record_with(&[(FORKED_GROUP_ID, NOW - 7 * DAY)]),
             vec![
-                Line::Result(json!([listed(
+                Line::Result(json!([listed_with_members(
                     FORKED_GROUP_ID,
                     true,
                     &[OMNI, MEMBER, OTHER_MEMBER]
@@ -194,19 +194,19 @@ mod tests {
             ]
         );
         assert!(record.open_forks().is_empty());
-        assert!(record.is_fork(&group(FORKED_GROUP_ID)));
+        assert!(record.is_fork(&group_id(FORKED_GROUP_ID)));
     }
 
     #[test]
     fn with_idle_closing_off_a_quiet_fork_is_kept_and_an_empty_one_still_left() {
         let empty_fork_id = "invented-empty-fork-id";
         let (calls, record) = checked_with(
-            &settings(),
             record_with(&[(FORKED_GROUP_ID, NOW - 30 * DAY), (empty_fork_id, NOW)]),
+            settings(),
             vec![
                 Line::Result(json!([
-                    listed(FORKED_GROUP_ID, true, &[OMNI, MEMBER]),
-                    listed(empty_fork_id, true, &[OMNI])
+                    listed_with_members(FORKED_GROUP_ID, true, &[OMNI, MEMBER]),
+                    listed_with_members(empty_fork_id, true, &[OMNI])
                 ])),
                 Line::Result(json!({ "timestamp": 1 })),
             ],
@@ -223,7 +223,7 @@ mod tests {
         );
         assert_eq!(
             record.open_forks(),
-            [(group(FORKED_GROUP_ID), NOW - 30 * DAY)]
+            [(group_id(FORKED_GROUP_ID), NOW - 30 * DAY)]
         );
     }
 
@@ -231,7 +231,7 @@ mod tests {
     fn a_fork_quiet_for_six_days_is_kept() {
         let (calls, record) = checked(
             record_with(&[(FORKED_GROUP_ID, NOW - 6 * DAY)]),
-            vec![Line::Result(json!([listed(
+            vec![Line::Result(json!([listed_with_members(
                 FORKED_GROUP_ID,
                 true,
                 &[OMNI, MEMBER]
@@ -240,7 +240,7 @@ mod tests {
         assert_eq!(methods(&calls), ["listGroups"]);
         assert_eq!(
             record.open_forks(),
-            [(group(FORKED_GROUP_ID), NOW - 6 * DAY)]
+            [(group_id(FORKED_GROUP_ID), NOW - 6 * DAY)]
         );
     }
 
@@ -249,7 +249,11 @@ mod tests {
         let (calls, record) = checked(
             record_with(&[(FORKED_GROUP_ID, NOW - 8 * DAY)]),
             vec![
-                Line::Result(json!([listed(FORKED_GROUP_ID, true, &[OMNI, MEMBER])])),
+                Line::Result(json!([listed_with_members(
+                    FORKED_GROUP_ID,
+                    true,
+                    &[OMNI, MEMBER]
+                )])),
                 Line::Result(json!({ "timestamp": 1 })),
                 Line::Error(json!({ "code": -1, "message": "invented refusal" })),
                 Line::Result(json!({ "timestamp": 3 })),
@@ -260,14 +264,14 @@ mod tests {
             ["listGroups", "send", "updateGroup", "quitGroup"]
         );
         assert!(record.open_forks().is_empty());
-        assert!(record.is_fork(&group(FORKED_GROUP_ID)));
+        assert!(record.is_fork(&group_id(FORKED_GROUP_ID)));
     }
 
     #[test]
     fn an_unrecorded_group_is_never_touched() {
         let (calls, _) = checked(
             empty_record(),
-            vec![Line::Result(json!([listed(
+            vec![Line::Result(json!([listed_with_members(
                 ORIGIN_GROUP_ID,
                 true,
                 &[OMNI]

@@ -54,7 +54,7 @@ impl ForkRecord {
         };
         let entries = stored
             .into_iter()
-            .map(|(group, entry)| (group, entry.into()))
+            .map(|(group_id, entry)| (group_id, entry.into()))
             .collect();
         Ok(Self {
             path: path.to_owned(),
@@ -66,17 +66,17 @@ impl ForkRecord {
         self.entries
             .iter()
             .filter(|(_, entry)| !entry.closed)
-            .map(|(group, entry)| (group.clone(), entry.last_activity))
+            .map(|(group_id, entry)| (group_id.clone(), entry.last_activity))
             .collect()
     }
 
-    pub fn is_fork(&self, group: &GroupId) -> bool {
-        self.entries.contains_key(group)
+    pub fn is_fork(&self, group_id: &GroupId) -> bool {
+        self.entries.contains_key(group_id)
     }
 
-    pub fn is_open_fork_of(&self, group: &GroupId, origin: &GroupId) -> bool {
+    pub fn is_open_fork_of(&self, group_id: &GroupId, origin: &GroupId) -> bool {
         self.entries
-            .get(group)
+            .get(group_id)
             .is_some_and(|entry| !entry.closed && entry.origin.as_ref() == Some(origin))
     }
 
@@ -90,15 +90,15 @@ impl ForkRecord {
         self.save();
     }
 
-    pub fn renew(&mut self, group: &GroupId, now: u64) {
-        if let Some(entry) = self.entries.get_mut(group).filter(|entry| !entry.closed) {
+    pub fn renew(&mut self, group_id: &GroupId, now: u64) {
+        if let Some(entry) = self.entries.get_mut(group_id).filter(|entry| !entry.closed) {
             entry.last_activity = now;
             self.save();
         }
     }
 
-    pub fn mark_closed(&mut self, group: &GroupId) {
-        if let Some(entry) = self.entries.get_mut(group) {
+    pub fn mark_closed(&mut self, group_id: &GroupId) {
+        if let Some(entry) = self.entries.get_mut(group_id) {
             entry.closed = true;
             self.save();
         }
@@ -126,50 +126,52 @@ mod tests {
     use serde_json::Value;
 
     use super::*;
-    use crate::fixture::{FORKED_GROUP_ID, ORIGIN_GROUP_ID, empty_record, forks_file, group};
+    use crate::fixture::{
+        FORKED_GROUP_ID, ORIGIN_GROUP_ID, empty_record, fork_record_file, group_id,
+    };
 
     #[test]
     fn a_saved_record_loads_back_the_same() {
-        let path = forks_file();
+        let path = fork_record_file();
         let mut record = ForkRecord::load(&path).unwrap();
-        record.add(&group(FORKED_GROUP_ID), &group(ORIGIN_GROUP_ID), 100);
+        record.add(&group_id(FORKED_GROUP_ID), &group_id(ORIGIN_GROUP_ID), 100);
         record.add(
-            &group("invented-second-fork-id"),
-            &group(ORIGIN_GROUP_ID),
+            &group_id("invented-second-fork-id"),
+            &group_id(ORIGIN_GROUP_ID),
             200,
         );
-        record.mark_closed(&group("invented-second-fork-id"));
+        record.mark_closed(&group_id("invented-second-fork-id"));
         let loaded = ForkRecord::load(&path).unwrap();
-        assert_eq!(loaded.open_forks(), [(group(FORKED_GROUP_ID), 100)]);
-        assert!(loaded.is_open_fork_of(&group(FORKED_GROUP_ID), &group(ORIGIN_GROUP_ID)));
-        assert!(loaded.is_fork(&group("invented-second-fork-id")));
+        assert_eq!(loaded.open_forks(), [(group_id(FORKED_GROUP_ID), 100)]);
+        assert!(loaded.is_open_fork_of(&group_id(FORKED_GROUP_ID), &group_id(ORIGIN_GROUP_ID)));
+        assert!(loaded.is_fork(&group_id("invented-second-fork-id")));
     }
 
     #[test]
     fn a_message_renews_only_an_open_recorded_fork() {
         let mut record = empty_record();
-        record.add(&group(FORKED_GROUP_ID), &group(ORIGIN_GROUP_ID), 100);
+        record.add(&group_id(FORKED_GROUP_ID), &group_id(ORIGIN_GROUP_ID), 100);
         record.add(
-            &group("invented-closed-fork-id"),
-            &group(ORIGIN_GROUP_ID),
+            &group_id("invented-closed-fork-id"),
+            &group_id(ORIGIN_GROUP_ID),
             100,
         );
-        record.mark_closed(&group("invented-closed-fork-id"));
-        record.renew(&group(FORKED_GROUP_ID), 300);
-        record.renew(&group("invented-closed-fork-id"), 300);
-        record.renew(&group(ORIGIN_GROUP_ID), 300);
-        assert_eq!(record.open_forks(), [(group(FORKED_GROUP_ID), 300)]);
-        assert!(!record.is_fork(&group(ORIGIN_GROUP_ID)));
+        record.mark_closed(&group_id("invented-closed-fork-id"));
+        record.renew(&group_id(FORKED_GROUP_ID), 300);
+        record.renew(&group_id("invented-closed-fork-id"), 300);
+        record.renew(&group_id(ORIGIN_GROUP_ID), 300);
+        assert_eq!(record.open_forks(), [(group_id(FORKED_GROUP_ID), 300)]);
+        assert!(!record.is_fork(&group_id(ORIGIN_GROUP_ID)));
     }
 
     #[test]
     fn a_record_in_the_earlier_shape_loads_without_origin_and_saves_in_the_new_one() {
-        let path = forks_file();
+        let path = fork_record_file();
         fs::write(&path, r#"{"invented-id": 100}"#).unwrap();
         let mut record = ForkRecord::load(&path).unwrap();
-        assert_eq!(record.open_forks(), [(group("invented-id"), 100)]);
-        assert!(!record.is_open_fork_of(&group("invented-id"), &group(ORIGIN_GROUP_ID)));
-        record.renew(&group("invented-id"), 100);
+        assert_eq!(record.open_forks(), [(group_id("invented-id"), 100)]);
+        assert!(!record.is_open_fork_of(&group_id("invented-id"), &group_id(ORIGIN_GROUP_ID)));
+        record.renew(&group_id("invented-id"), 100);
         let saved: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
         assert_eq!(
             saved,

@@ -75,10 +75,10 @@ impl Daemon {
         Self::new(stream)
     }
 
-    pub fn new(socket: UnixStream) -> Result<Self> {
+    pub fn new(stream: UnixStream) -> Result<Self> {
         Ok(Self {
-            reader: BufReader::new(socket.try_clone()?),
-            writer: socket,
+            reader: BufReader::new(stream.try_clone()?),
+            writer: stream,
             partial_line: Vec::new(),
             last_request_id: 0,
             received: VecDeque::new(),
@@ -99,37 +99,37 @@ impl Daemon {
 
     pub fn update_profile(&mut self, name: &str, avatar_png: &[u8]) -> Result<()> {
         let avatar = format!("data:image/png;base64,{}", STANDARD.encode(avatar_png));
-        self.tell(
+        self.call(
             "updateProfile",
             &json!({ "givenName": name, "avatar": avatar }),
         )
     }
 
-    pub fn send_to_group(&mut self, group: &GroupId, text: &str) -> Result<()> {
-        self.tell("send", &json!({ "groupId": group, "message": text }))
+    pub fn send_to_group(&mut self, group_id: &GroupId, text: &str) -> Result<()> {
+        self.call("send", &json!({ "groupId": group_id, "message": text }))
     }
 
-    pub fn create_open_group(&mut self, group: &NewGroup) -> Result<GroupId> {
-        let owner = [group.owner];
-        let mut params = json!({ "name": group.name, "description": group.description, "members": owner, "admin": owner, "link": "enabled" });
-        if let Some(avatar) = group.avatar {
+    pub fn create_open_group(&mut self, new_group: &NewGroup) -> Result<GroupId> {
+        let owner = [new_group.owner];
+        let mut params = json!({ "name": new_group.name, "description": new_group.description, "members": owner, "admin": owner, "link": "enabled" });
+        if let Some(avatar) = new_group.avatar {
             params["avatar"] = avatar.into();
         }
         let created: CreatedGroup = self.ask("updateGroup", &params)?;
         Ok(created.group_id)
     }
 
-    pub fn invite_link(&mut self, group: &GroupId) -> Result<String> {
-        let listed: Vec<Group> = self.ask("listGroups", &json!({ "groupId": [group] }))?;
+    pub fn invite_link(&mut self, group_id: &GroupId) -> Result<String> {
+        let listed: Vec<Group> = self.ask("listGroups", &json!({ "groupId": [group_id] }))?;
         listed
             .into_iter()
             .next()
-            .and_then(|listed_group| listed_group.invite_link)
+            .and_then(|group| group.invite_link)
             .context("the group has no invite link")
     }
 
-    pub fn group_avatar(&mut self, group: &GroupId) -> Result<String> {
-        let avatar: Avatar = self.ask("getAvatar", &json!({ "groupId": group }))?;
+    pub fn group_avatar(&mut self, group_id: &GroupId) -> Result<String> {
+        let avatar: Avatar = self.ask("getAvatar", &json!({ "groupId": group_id }))?;
         Ok(format!(
             "data:application/octet-stream;base64,{}",
             avatar.data
@@ -140,18 +140,18 @@ impl Daemon {
         self.ask("listGroups", &json!({}))
     }
 
-    pub fn lock_out(&mut self, group: &GroupId, members: &[Uuid]) -> Result<()> {
-        self.tell(
+    pub fn lock_out(&mut self, group_id: &GroupId, members: &[Uuid]) -> Result<()> {
+        self.call(
             "updateGroup",
-            &json!({ "groupId": group, "removeMember": members, "link": "disabled" }),
+            &json!({ "groupId": group_id, "removeMember": members, "link": "disabled" }),
         )
     }
 
-    pub fn leave_and_delete(&mut self, group: &GroupId) -> Result<()> {
-        self.tell("quitGroup", &json!({ "groupId": group, "delete": true }))
+    pub fn leave_and_delete(&mut self, group_id: &GroupId) -> Result<()> {
+        self.call("quitGroup", &json!({ "groupId": group_id, "delete": true }))
     }
 
-    fn tell(&mut self, method: &str, params: &Value) -> Result<()> {
+    fn call(&mut self, method: &str, params: &Value) -> Result<()> {
         self.ask::<IgnoredAny>(method, params)?;
         Ok(())
     }
@@ -215,7 +215,7 @@ mod tests {
 
     use super::Daemon;
     use crate::command::{Command, Request};
-    use crate::fixture::{Line, MEMBER, OMNI, fake_daemon, group, group_message, sent};
+    use crate::fixture::{Line, MEMBER, OMNI, fake_daemon, group_id, group_message, sent};
 
     const SHORT_WAIT: Duration = Duration::from_millis(50);
 
@@ -230,7 +230,7 @@ mod tests {
             sent(),
         ]);
         daemon
-            .send_to_group(&group("invented-group-id"), "hello")
+            .send_to_group(&group_id("invented-group-id"), "hello")
             .unwrap();
         let envelope = daemon.next_envelope_within(SHORT_WAIT).unwrap().unwrap();
         let request = Request::addressed_to(OMNI, envelope).unwrap();
@@ -262,7 +262,7 @@ mod tests {
         )]);
         assert!(
             daemon
-                .send_to_group(&group("invented-group-id"), "hello")
+                .send_to_group(&group_id("invented-group-id"), "hello")
                 .is_err()
         );
     }
