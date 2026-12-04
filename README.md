@@ -20,7 +20,7 @@ OMNI needs a signal-cli daemon with a registered account, listening on a Unix so
 docker build --provenance=false --sbom=false -t omni .
 ```
 
-Run the image twice with a shared volume. One container runs `signal-cli --config <dir> -a <account> daemon --socket <path> --receive-mode on-connection --ignore-attachments --ignore-stories`, the other runs `omni` with `OMNI_SOCKET` set to the same path. With `OMNI_FORK_PICTURES` on, leave out `--ignore-attachments`, so signal-cli keeps the pictures OMNI reads.
+Run the image twice with a shared volume. One container runs `signal-cli --config <dir> -a <account> daemon --socket <path> --receive-mode on-connection --ignore-attachments --ignore-stories`, the other runs `omni` with `OMNI_SOCKET` set to the same path. With `OMNI_FORK_PICTURES` on, leave out `--ignore-attachments`, so signal-cli keeps the pictures OMNI reads. signal-cli then keeps every attachment sent to any of OMNI's groups, and OMNI only needs one for the moment it answers a fork, so delete the old ones regularly, for example every 10 minutes: `find <dir>/attachments -type f -mmin +60 -delete`. `scripts/omni.sh run` does this by itself.
 
 On a Mac with signal-cli, jq and Rust installed, `scripts/omni.sh register` takes the account over from its Account Key and Recovery Key, and `scripts/omni.sh run` starts both programs. Recovery makes signal-cli the account's primary device, so use a dedicated account.
 
@@ -33,7 +33,7 @@ On a Mac with signal-cli, jq and Rust installed, `scripts/omni.sh register` take
 | `OMNI_SOCKET` | `$XDG_RUNTIME_DIR/signal-cli/socket`, or the same path under the temporary directory | The signal-cli daemon's socket. |
 | `OMNI_ALLOW_NESTED_FORKS` | off | `1` lets members fork a fork. |
 | `OMNI_CLOSE_IDLE_FORKS` | off | `1` closes a fork after 7 days without a message: OMNI says so, removes every member, turns the link off and leaves. |
-| `OMNI_FORK_PICTURES` | off | `1` gives a fork the picture sent with `@OMNI fork` instead of this group's picture. signal-cli must then run without `--ignore-attachments`. |
+| `OMNI_FORK_PICTURES` | off | `1` gives a fork the picture sent with `@OMNI fork` instead of this group's picture. signal-cli must then run without `--ignore-attachments` and its attachments older than an hour should be deleted, see Run. |
 
 Any other value of a switch stops OMNI at start.
 
