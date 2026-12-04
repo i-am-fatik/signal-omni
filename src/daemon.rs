@@ -166,7 +166,7 @@ impl Daemon {
         self.last_request_id += 1;
         let id = self.last_request_id;
         let request = json!({ "jsonrpc": "2.0", "method": method, "params": params, "id": id });
-        writeln!(self.writer, "{request}")?;
+        self.writer.write_all(format!("{request}\n").as_bytes())?;
         loop {
             let Some(mut message) = self.read_message()? else {
                 continue;

@@ -160,7 +160,7 @@ pub fn fake_daemon(script: Vec<Line>) -> (Daemon, FakeDaemon) {
                 json!({ "jsonrpc": "2.0", "id": response_id, "error": error })
             }
         };
-        writeln!(peer, "{message}").unwrap();
+        peer.write_all(format!("{message}\n").as_bytes()).unwrap();
     }
     peer.shutdown(Shutdown::Write).unwrap();
     (Daemon::new(client).unwrap(), FakeDaemon { peer })
