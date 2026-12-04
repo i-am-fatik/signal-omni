@@ -24,6 +24,7 @@ fn main() -> Result<()> {
             .context("OMNI_ALLOW_NESTED_FORKS")?,
         close_idle_forks: switched_on(env::var("OMNI_CLOSE_IDLE_FORKS"))
             .context("OMNI_CLOSE_IDLE_FORKS")?,
+        fork_pictures: switched_on(env::var("OMNI_FORK_PICTURES")).context("OMNI_FORK_PICTURES")?,
     };
     let socket = env::var_os("OMNI_SOCKET").map_or_else(default_socket, PathBuf::from);
     let fork_record_file = env::var_os("OMNI_FORKS")

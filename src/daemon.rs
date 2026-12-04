@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::command::Envelope;
+use crate::command::{Attachment, Envelope};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -59,7 +59,7 @@ struct CreatedGroup {
 }
 
 #[derive(Deserialize)]
-struct Avatar {
+struct FileData {
     data: String,
 }
 
@@ -135,10 +135,21 @@ impl Daemon {
     }
 
     pub fn group_avatar(&mut self, group_id: &GroupId) -> Result<String> {
-        let avatar: Avatar = self.ask("getAvatar", &json!({ "groupId": group_id }))?;
+        let avatar: FileData = self.ask("getAvatar", &json!({ "groupId": group_id }))?;
         Ok(format!(
             "data:application/octet-stream;base64,{}",
             avatar.data
+        ))
+    }
+
+    pub fn picture(&mut self, group_id: &GroupId, picture: &Attachment) -> Result<String> {
+        let file: FileData = self.ask(
+            "getAttachment",
+            &json!({ "id": picture.id, "groupId": group_id }),
+        )?;
+        Ok(format!(
+            "data:{};base64,{}",
+            picture.content_type, file.data
         ))
     }
 
@@ -166,7 +177,7 @@ impl Daemon {
         self.last_request_id += 1;
         let id = self.last_request_id;
         let request = json!({ "jsonrpc": "2.0", "method": method, "params": params, "id": id });
-        writeln!(self.writer, "{request}")?;
+        self.writer.write_all(format!("{request}\n").as_bytes())?;
         loop {
             let Some(mut message) = self.read_message()? else {
                 continue;
