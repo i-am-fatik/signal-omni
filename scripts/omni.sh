@@ -125,8 +125,10 @@ run() {
     account=$(registered_account)
     [ -n "$account" ] || die "no account registered yet, first run: $0 register"
     cargo build --release --quiet --manifest-path "$repo/Cargo.toml"
+    local attachments=--ignore-attachments
+    [ "${OMNI_FORK_PICTURES:-}" = 1 ] && attachments=
     start_daemon -a "$account" daemon --socket "$socket" \
-        --receive-mode on-connection --ignore-attachments --ignore-stories
+        --receive-mode on-connection $attachments --ignore-stories
     OMNI_ACCOUNT=$account OMNI_SOCKET=$socket OMNI_FORKS=$home/forks.json "$repo/target/release/omni"
 }
 

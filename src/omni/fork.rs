@@ -49,11 +49,22 @@ impl Omni {
     fn create_fork(&mut self, name: &str, request: &Request, now: u64) -> Result<String> {
         let origin = &request.group_id;
         let origin_link = self.daemon.invite_link(origin).ok();
-        let origin_avatar = self.daemon.group_avatar(origin).ok();
+        let picture = request
+            .picture
+            .as_ref()
+            .filter(|_| self.settings.fork_pictures);
+        let avatar = match picture {
+            Some(picture) => self
+                .daemon
+                .picture(origin, picture)
+                .or_else(|_| self.daemon.group_avatar(origin)),
+            None => self.daemon.group_avatar(origin),
+        }
+        .ok();
         let fork = self.daemon.create_open_group(&NewGroup {
             name,
             description: &description(&request.group_name, origin_link.as_deref()),
-            avatar: origin_avatar.as_deref(),
+            avatar: avatar.as_deref(),
             owner: request.requester,
         })?;
         self.record.add(&fork, origin, now);
@@ -82,12 +93,13 @@ mod tests {
     use super::*;
     use crate::command::Command;
     use crate::fixture::{
-        FORKED_GROUP_ID, FORKED_INVITE_LINK, Line, MEMBER, NOW, ORIGIN_AVATAR_BASE64,
-        ORIGIN_GROUP_ID, ORIGIN_INVITE_LINK, empty_record, failed, forked_group_created,
-        forked_group_link, group_id, listed_group, methods, omni_with, params_of, request, sent,
-        settings,
+        ATTACHED_PICTURE_BASE64, ATTACHMENT_ID, FORKED_GROUP_ID, FORKED_INVITE_LINK, Line, MEMBER,
+        NOW, OMNI, ORIGIN_AVATAR_BASE64, ORIGIN_GROUP_ID, ORIGIN_INVITE_LINK, empty_record,
+        envelope, failed, forked_group_created, forked_group_link, group_id, group_message,
+        listed_group, methods, omni_with, params_of, request, sent, settings, with_picture,
     };
     use crate::fork_record::ForkRecord;
+    use crate::omni::Settings;
 
     fn fork_request() -> Request {
         request(Command::Fork {
@@ -187,6 +199,101 @@ mod tests {
             ]
         );
         assert_eq!(record.open_forks(), [(group_id(FORKED_GROUP_ID), NOW)]);
+    }
+
+    fn forked_with_picture(fork_pictures: bool, script: Vec<Line>) -> Vec<(String, Value)> {
+        let settings = Settings {
+            fork_pictures,
+            ..settings()
+        };
+        let (mut omni, fake) = omni_with(empty_record(), settings, script);
+        omni.receive(envelope(&with_picture(group_message(
+            MEMBER,
+            "\u{fffc} fork Bavaria trip",
+            &[(OMNI, 0)],
+        ))));
+        fake.calls(omni.daemon)
+    }
+
+    #[test]
+    fn a_picture_sent_with_the_fork_becomes_the_picture_of_the_fork() {
+        let calls = forked_with_picture(
+            true,
+            vec![
+                origin_with_link(),
+                Line::Result(json!({ "data": ATTACHED_PICTURE_BASE64 })),
+                forked_group_created(),
+                forked_group_link(),
+                sent(),
+            ],
+        );
+        assert_eq!(
+            methods(&calls),
+            [
+                "listGroups",
+                "getAttachment",
+                "updateGroup",
+                "listGroups",
+                "send"
+            ]
+        );
+        assert_eq!(
+            params_of(&calls, "getAttachment"),
+            &json!({ "id": ATTACHMENT_ID, "groupId": ORIGIN_GROUP_ID })
+        );
+        assert_eq!(
+            params_of(&calls, "updateGroup")["avatar"],
+            format!("data:image/jpeg;base64,{ATTACHED_PICTURE_BASE64}")
+        );
+    }
+
+    #[test]
+    fn a_picture_that_cannot_be_read_falls_back_to_the_origin_picture() {
+        let calls = forked_with_picture(
+            true,
+            vec![
+                origin_with_link(),
+                failed(),
+                Line::Result(json!({ "data": ORIGIN_AVATAR_BASE64 })),
+                forked_group_created(),
+                forked_group_link(),
+                sent(),
+            ],
+        );
+        assert_eq!(
+            methods(&calls),
+            [
+                "listGroups",
+                "getAttachment",
+                "getAvatar",
+                "updateGroup",
+                "listGroups",
+                "send"
+            ]
+        );
+        assert_eq!(
+            params_of(&calls, "updateGroup")["avatar"],
+            format!("data:application/octet-stream;base64,{ORIGIN_AVATAR_BASE64}")
+        );
+    }
+
+    #[test]
+    fn a_picture_is_ignored_unless_fork_pictures_are_on() {
+        let calls = forked_with_picture(
+            false,
+            vec![
+                origin_with_link(),
+                Line::Result(json!({ "data": ORIGIN_AVATAR_BASE64 })),
+                forked_group_created(),
+                forked_group_link(),
+                sent(),
+            ],
+        );
+        assert!(!methods(&calls).contains(&"getAttachment"));
+        assert_eq!(
+            params_of(&calls, "updateGroup")["avatar"],
+            format!("data:application/octet-stream;base64,{ORIGIN_AVATAR_BASE64}")
+        );
     }
 
     #[test]

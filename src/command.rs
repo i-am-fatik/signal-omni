@@ -16,7 +16,16 @@ struct DataMessage {
     message: Option<String>,
     #[serde(default)]
     mentions: Vec<Mention>,
+    #[serde(default)]
+    attachments: Vec<Attachment>,
     group_info: Option<GroupInfo>,
+}
+
+#[derive(Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Attachment {
+    pub id: String,
+    pub content_type: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -39,6 +48,7 @@ pub struct Request {
     pub group_name: String,
     pub requester: Uuid,
     pub command: Command,
+    pub picture: Option<Attachment>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -72,7 +82,14 @@ impl Request {
             group_name: group.group_name.unwrap_or_default(),
             requester,
             command: Command::parse(after_utf16_offset(text, mention.start + mention.length)),
+            picture: message.attachments.into_iter().find(Attachment::is_picture),
         })
+    }
+}
+
+impl Attachment {
+    fn is_picture(&self) -> bool {
+        self.content_type.starts_with("image/")
     }
 }
 
@@ -108,8 +125,13 @@ fn after_utf16_offset(text: &str, offset: usize) -> &str {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::{Value, json};
+
     use super::*;
-    use crate::fixture::{MEMBER, OMNI, OTHER_MEMBER, direct_message, envelope, group_message};
+    use crate::fixture::{
+        ATTACHMENT_ID, MEMBER, OMNI, OTHER_MEMBER, direct_message, envelope, group_message,
+        with_picture,
+    };
 
     fn request(text: &str, mentions: &[(Uuid, usize)]) -> Option<Request> {
         Request::addressed_to(OMNI, envelope(&group_message(MEMBER, text, mentions)))
@@ -209,5 +231,31 @@ mod tests {
                 topic: "trip".to_owned()
             }
         );
+    }
+
+    fn forked_with(attachment: &Value) -> Request {
+        let mut notification = group_message(MEMBER, "\u{fffc} fork trip", &[(OMNI, 0)]);
+        notification["params"]["envelope"]["dataMessage"]["attachments"] = json!([attachment]);
+        Request::addressed_to(OMNI, envelope(&notification)).unwrap()
+    }
+
+    #[test]
+    fn an_attached_picture_comes_with_the_request() {
+        let notification = with_picture(group_message(MEMBER, "\u{fffc} fork trip", &[(OMNI, 0)]));
+        let request = Request::addressed_to(OMNI, envelope(&notification)).unwrap();
+        assert_eq!(
+            request.picture,
+            Some(Attachment {
+                id: ATTACHMENT_ID.to_owned(),
+                content_type: "image/jpeg".to_owned()
+            })
+        );
+    }
+
+    #[test]
+    fn an_attachment_that_is_not_a_picture_is_ignored() {
+        let request =
+            forked_with(&json!({ "id": "invented-notes.pdf", "contentType": "application/pdf" }));
+        assert_eq!(request.picture, None);
     }
 }

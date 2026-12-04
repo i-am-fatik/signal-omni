@@ -22,6 +22,8 @@ pub const FORKED_GROUP_ID: &str = "invented-forked-group-id";
 pub const FORKED_INVITE_LINK: &str = "https://signal.group/#invented-forked-invite-link";
 pub const ORIGIN_INVITE_LINK: &str = "https://signal.group/#invented-origin-invite-link";
 pub const ORIGIN_AVATAR_BASE64: &str = "aW52ZW50ZWQgcGljdHVyZQ==";
+pub const ATTACHMENT_ID: &str = "invented-attachment-id.jpg";
+pub const ATTACHED_PICTURE_BASE64: &str = "aW52ZW50ZWQgYXR0YWNoZWQgcGljdHVyZQ==";
 
 #[derive(Debug)]
 pub enum Line {
@@ -78,6 +80,20 @@ pub fn group_message(source: Uuid, text: &str, mentions: &[(Uuid, usize)]) -> Va
     notification
 }
 
+pub fn with_picture(mut notification: Value) -> Value {
+    notification["params"]["envelope"]["dataMessage"]["attachments"] = json!([{
+        "contentType": "image/jpeg",
+        "filename": null,
+        "id": ATTACHMENT_ID,
+        "size": 25,
+        "width": 64,
+        "height": 64,
+        "caption": null,
+        "uploadTimestamp": 1_700_000_000_000_u64
+    }]);
+    notification
+}
+
 pub fn envelope(notification: &Value) -> Envelope {
     serde_json::from_value(notification["params"]["envelope"].clone()).unwrap()
 }
@@ -92,6 +108,7 @@ pub fn request(command: Command) -> Request {
         group_name: "Climbing crew".to_owned(),
         requester: MEMBER,
         command,
+        picture: None,
     }
 }
 
@@ -100,6 +117,7 @@ pub fn settings() -> Settings {
         account: OMNI,
         allow_nested_forks: false,
         close_idle_forks: false,
+        fork_pictures: false,
     }
 }
 
