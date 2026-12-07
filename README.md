@@ -33,7 +33,7 @@ On a Mac with signal-cli, jq and Rust installed, `scripts/omni.sh register` take
 | `OMNI_SOCKET` | `$XDG_RUNTIME_DIR/signal-cli/socket`, or the same path under the temporary directory | The signal-cli daemon's socket. |
 | `OMNI_ALLOW_NESTED_FORKS` | off | `1` lets members fork a fork. |
 | `OMNI_CLOSE_IDLE_FORKS` | off | `1` closes a fork after 7 days without a message: OMNI says so, removes every member, turns the link off and leaves. |
-| `OMNI_FORK_PICTURES` | off | `1` gives a fork the picture sent with `@OMNI fork` instead of this group's picture. signal-cli must then run without `--ignore-attachments` and its attachments older than an hour should be deleted, see Run. |
+| `OMNI_FORK_PICTURES` | off | `1` gives a fork the picture sent with `@OMNI fork` instead of this group's picture. The sent picture must state its size and be at most 10 MiB. signal-cli must then run without `--ignore-attachments` and its attachments older than an hour should be deleted, see Run. |
 
 Any other value of a switch stops OMNI at start.
 

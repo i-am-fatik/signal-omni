@@ -5,6 +5,7 @@ use crate::command::Request;
 use crate::daemon::{Group, GroupId, NewGroup};
 
 const GROUP_NAME_MAX_CHARS: usize = 32;
+const GROUP_PICTURE_MAX_BYTES: u64 = 10 * 1024 * 1024;
 const NO_OPEN_FORKS: &str = "This group has no open forks.";
 
 impl Omni {
@@ -52,7 +53,8 @@ impl Omni {
         let picture = request
             .picture
             .as_ref()
-            .filter(|_| self.settings.fork_pictures);
+            .filter(|_| self.settings.fork_pictures)
+            .filter(|picture| matches!(picture.size, Some(1..=GROUP_PICTURE_MAX_BYTES)));
         let avatar = match picture {
             Some(picture) => self
                 .daemon
@@ -247,31 +249,32 @@ mod tests {
         );
     }
 
-    fn attached_picture(content_type: &str) -> Attachment {
+    fn attachment(content_type: &str, size: Option<u64>) -> Attachment {
         Attachment {
             id: ATTACHMENT_ID.to_owned(),
             content_type: content_type.to_owned(),
+            size,
         }
     }
 
-    fn forked_with(picture: Attachment, script: Vec<Line>) -> (Vec<(String, Value)>, ForkRecord) {
+    fn forked_with_attachment(attachment: Attachment, script: Vec<Line>) -> Vec<(String, Value)> {
         let settings = Settings {
             fork_pictures: true,
             ..settings()
         };
         let (mut omni, fake) = omni_with(empty_record(), settings, script);
         let request = Request {
-            picture: Some(picture),
+            picture: Some(attachment),
             ..fork_request()
         };
         omni.fork(&request, "Bavaria trip", NOW).unwrap();
-        (fake.calls(omni.daemon), omni.record)
+        fake.calls(omni.daemon)
     }
 
     #[test]
     fn a_picture_reaches_signal_cli_without_its_stated_type() {
-        let (calls, _) = forked_with(
-            attached_picture("image/png,invented"),
+        let calls = forked_with_attachment(
+            attachment("image/png,invented", Some(25)),
             vec![
                 origin_with_link(),
                 Line::Result(json!({ "data": ATTACHED_PICTURE_BASE64 })),
@@ -328,6 +331,63 @@ mod tests {
                 sent(),
             ],
         );
+        assert!(!methods(&calls).contains(&"getAttachment"));
+        assert_eq!(
+            params_of(&calls, "updateGroup")["avatar"],
+            format!("data:application/octet-stream;base64,{ORIGIN_AVATAR_BASE64}")
+        );
+    }
+
+    fn forked_with_a_picture_stated_at(size: Option<u64>) -> Vec<(String, Value)> {
+        forked_with_attachment(
+            attachment("image/jpeg", size),
+            vec![
+                origin_with_link(),
+                Line::Result(json!({ "data": ORIGIN_AVATAR_BASE64 })),
+                forked_group_created(),
+                forked_group_link(),
+                sent(),
+            ],
+        )
+    }
+
+    #[test]
+    fn a_picture_stated_over_ten_mib_is_not_read() {
+        let calls = forked_with_a_picture_stated_at(Some(GROUP_PICTURE_MAX_BYTES + 1));
+        assert!(!methods(&calls).contains(&"getAttachment"));
+        assert_eq!(
+            params_of(&calls, "updateGroup")["avatar"],
+            format!("data:application/octet-stream;base64,{ORIGIN_AVATAR_BASE64}")
+        );
+    }
+
+    #[test]
+    fn a_picture_of_exactly_ten_mib_becomes_the_picture_of_the_fork() {
+        let calls = forked_with_attachment(
+            attachment("image/jpeg", Some(GROUP_PICTURE_MAX_BYTES)),
+            vec![
+                origin_with_link(),
+                Line::Result(json!({ "data": ATTACHED_PICTURE_BASE64 })),
+                forked_group_created(),
+                forked_group_link(),
+                sent(),
+            ],
+        );
+        assert_eq!(
+            params_of(&calls, "updateGroup")["avatar"],
+            format!("data:application/octet-stream;base64,{ATTACHED_PICTURE_BASE64}")
+        );
+    }
+
+    #[test]
+    fn a_picture_stated_at_zero_bytes_is_not_read() {
+        let calls = forked_with_a_picture_stated_at(Some(0));
+        assert!(!methods(&calls).contains(&"getAttachment"));
+    }
+
+    #[test]
+    fn a_picture_without_a_stated_size_is_not_read() {
+        let calls = forked_with_a_picture_stated_at(None);
         assert!(!methods(&calls).contains(&"getAttachment"));
         assert_eq!(
             params_of(&calls, "updateGroup")["avatar"],

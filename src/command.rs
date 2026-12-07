@@ -26,6 +26,7 @@ struct DataMessage {
 pub struct Attachment {
     pub id: String,
     pub content_type: String,
+    pub size: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -247,7 +248,8 @@ mod tests {
             request.picture,
             Some(Attachment {
                 id: ATTACHMENT_ID.to_owned(),
-                content_type: "image/jpeg".to_owned()
+                content_type: "image/jpeg".to_owned(),
+                size: Some(25)
             })
         );
     }
