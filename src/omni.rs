@@ -30,6 +30,7 @@ pub struct Settings {
     pub account: Uuid,
     pub allow_nested_forks: bool,
     pub close_idle_forks: bool,
+    pub fork_pictures: bool,
 }
 
 #[derive(Debug)]

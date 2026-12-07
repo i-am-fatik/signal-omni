@@ -9,6 +9,7 @@ home=${OMNI_HOME:-$HOME/.local/share/omni}
 config=$home/signal-cli
 socket=$home/run/socket
 daemon=""
+cleaner=""
 
 die() {
     echo "omni: $*" >&2
@@ -56,6 +57,25 @@ stop_daemon() {
     wait "$daemon" 2>/dev/null || true
     daemon=""
     rm -f "$socket"
+}
+
+delete_old_attachments() {
+    while true; do
+        find "$config/attachments" -type f -mmin +60 -delete 2>/dev/null || true
+        sleep 600
+    done
+}
+
+start_cleaner() {
+    delete_old_attachments &
+    cleaner=$!
+    trap 'stop_cleaner; stop_daemon' EXIT
+}
+
+stop_cleaner() {
+    [ -n "$cleaner" ] || return 0
+    kill "$cleaner" 2>/dev/null || true
+    cleaner=""
 }
 
 alnum_lowercase() {
@@ -125,8 +145,11 @@ run() {
     account=$(registered_account)
     [ -n "$account" ] || die "no account registered yet, first run: $0 register"
     cargo build --release --quiet --manifest-path "$repo/Cargo.toml"
+    local attachments=--ignore-attachments
+    [ "${OMNI_FORK_PICTURES:-}" = 1 ] && attachments=
     start_daemon -a "$account" daemon --socket "$socket" \
-        --receive-mode on-connection --ignore-attachments --ignore-stories
+        --receive-mode on-connection $attachments --ignore-stories
+    [ -n "$attachments" ] || start_cleaner
     OMNI_ACCOUNT=$account OMNI_SOCKET=$socket OMNI_FORKS=$home/forks.json "$repo/target/release/omni"
 }
 

@@ -7,7 +7,7 @@ OMNI is a Signal bot that forks a group conversation. A member writes `@OMNI for
 | Command | What it does |
 |---|---|
 | `@OMNI help` | Lists the commands. A bare mention and an unknown command get the same list. |
-| `@OMNI fork [topic]` | Opens a new group named `(topic)` and as much of this group's name as fits in Signal's 32 characters, with this group's picture and a link back. The member who asked becomes its admin, and the invite link is posted here. |
+| `@OMNI fork [topic]` | Opens a new group named `(topic)` and as much of this group's name as fits in Signal's 32 characters, with this group's picture and a link back. With `OMNI_FORK_PICTURES` on, a picture sent with the command is used instead. The member who asked becomes its admin, and the invite link is posted here. |
 | `@OMNI list` | Lists the open forks of this group with their invite links. |
 
 A fork cannot be forked again unless `OMNI_ALLOW_NESTED_FORKS` is on. Once an hour OMNI leaves every fork it is the last member of.
@@ -20,7 +20,7 @@ OMNI needs a signal-cli daemon with a registered account, listening on a Unix so
 docker build --provenance=false --sbom=false -t omni .
 ```
 
-Run the image twice with a shared volume. One container runs `signal-cli --config <dir> -a <account> daemon --socket <path> --receive-mode on-connection --ignore-attachments --ignore-stories`, the other runs `omni` with `OMNI_SOCKET` set to the same path.
+Run the image twice with a shared volume. One container runs `signal-cli --config <dir> -a <account> daemon --socket <path> --receive-mode on-connection --ignore-attachments --ignore-stories`, the other runs `omni` with `OMNI_SOCKET` set to the same path. With `OMNI_FORK_PICTURES` on, leave out `--ignore-attachments`, so signal-cli keeps the pictures OMNI reads. signal-cli then keeps every attachment sent to any of OMNI's groups, and OMNI only needs one for the moment it answers a fork, so delete the old ones regularly, for example every 10 minutes: `find <dir>/attachments -type f -mmin +60 -delete`. `scripts/omni.sh run` does this by itself.
 
 On a Mac with signal-cli, jq and Rust installed, `scripts/omni.sh register` takes the account over from its Account Key and Recovery Key, and `scripts/omni.sh run` starts both programs. Recovery makes signal-cli the account's primary device, so use a dedicated account.
 
@@ -33,6 +33,7 @@ On a Mac with signal-cli, jq and Rust installed, `scripts/omni.sh register` take
 | `OMNI_SOCKET` | `$XDG_RUNTIME_DIR/signal-cli/socket`, or the same path under the temporary directory | The signal-cli daemon's socket. |
 | `OMNI_ALLOW_NESTED_FORKS` | off | `1` lets members fork a fork. |
 | `OMNI_CLOSE_IDLE_FORKS` | off | `1` closes a fork after 7 days without a message: OMNI says so, removes every member, turns the link off and leaves. |
+| `OMNI_FORK_PICTURES` | off | `1` gives a fork the picture sent with `@OMNI fork` instead of this group's picture. The sent picture must state its size and be at most 10 MiB. signal-cli must then run without `--ignore-attachments` and its attachments older than an hour should be deleted, see Run. |
 
 Any other value of a switch stops OMNI at start.
 
