@@ -68,6 +68,12 @@ struct ReceiveParams {
     envelope: Envelope,
 }
 
+impl FileData {
+    fn into_data_uri(self) -> String {
+        format!("data:application/octet-stream;base64,{}", self.data)
+    }
+}
+
 impl Daemon {
     pub fn connect(socket: &Path) -> Result<Self> {
         let stream = UnixStream::connect(socket)
@@ -136,10 +142,7 @@ impl Daemon {
 
     pub fn group_avatar(&mut self, group_id: &GroupId) -> Result<String> {
         let avatar: FileData = self.ask("getAvatar", &json!({ "groupId": group_id }))?;
-        Ok(format!(
-            "data:application/octet-stream;base64,{}",
-            avatar.data
-        ))
+        Ok(avatar.into_data_uri())
     }
 
     pub fn picture(&mut self, group_id: &GroupId, picture: &Attachment) -> Result<String> {
@@ -147,10 +150,7 @@ impl Daemon {
             "getAttachment",
             &json!({ "id": picture.id, "groupId": group_id }),
         )?;
-        Ok(format!(
-            "data:{};base64,{}",
-            picture.content_type, file.data
-        ))
+        Ok(file.into_data_uri())
     }
 
     pub fn groups(&mut self) -> Result<Vec<Group>> {

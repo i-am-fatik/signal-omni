@@ -91,7 +91,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::command::Command;
+    use crate::command::{Attachment, Command};
     use crate::fixture::{
         ATTACHED_PICTURE_BASE64, ATTACHMENT_ID, FORKED_GROUP_ID, FORKED_INVITE_LINK, Line, MEMBER,
         NOW, OMNI, ORIGIN_AVATAR_BASE64, ORIGIN_GROUP_ID, ORIGIN_INVITE_LINK, empty_record,
@@ -243,7 +243,46 @@ mod tests {
         );
         assert_eq!(
             params_of(&calls, "updateGroup")["avatar"],
-            format!("data:image/jpeg;base64,{ATTACHED_PICTURE_BASE64}")
+            format!("data:application/octet-stream;base64,{ATTACHED_PICTURE_BASE64}")
+        );
+    }
+
+    fn attached_picture(content_type: &str) -> Attachment {
+        Attachment {
+            id: ATTACHMENT_ID.to_owned(),
+            content_type: content_type.to_owned(),
+        }
+    }
+
+    fn forked_with(picture: Attachment, script: Vec<Line>) -> (Vec<(String, Value)>, ForkRecord) {
+        let settings = Settings {
+            fork_pictures: true,
+            ..settings()
+        };
+        let (mut omni, fake) = omni_with(empty_record(), settings, script);
+        let request = Request {
+            picture: Some(picture),
+            ..fork_request()
+        };
+        omni.fork(&request, "Bavaria trip", NOW).unwrap();
+        (fake.calls(omni.daemon), omni.record)
+    }
+
+    #[test]
+    fn a_picture_reaches_signal_cli_without_its_stated_type() {
+        let (calls, _) = forked_with(
+            attached_picture("image/png,invented"),
+            vec![
+                origin_with_link(),
+                Line::Result(json!({ "data": ATTACHED_PICTURE_BASE64 })),
+                forked_group_created(),
+                forked_group_link(),
+                sent(),
+            ],
+        );
+        assert_eq!(
+            params_of(&calls, "updateGroup")["avatar"],
+            format!("data:application/octet-stream;base64,{ATTACHED_PICTURE_BASE64}")
         );
     }
 
