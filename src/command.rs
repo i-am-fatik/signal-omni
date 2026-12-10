@@ -123,9 +123,8 @@ impl Command {
 impl WantedFork {
     fn parse(text: &str) -> Option<Self> {
         let (topic, description) = split_description(text).unwrap_or((text, ""));
-        let topic = unquoted(topic)
-            .filter(|topic| !topic.contains(QUOTES))
-            .unwrap_or(topic);
+        let topic = without_quotes(topic);
+        let description = without_quotes(description);
         (!topic.is_empty()).then(|| Self {
             topic: topic.to_owned(),
             description: (!description.is_empty()).then(|| description.to_owned()),
@@ -144,16 +143,23 @@ fn split_description(text: &str) -> Option<(&str, &str)> {
         if !DESCRIPTION_WORDS
             .iter()
             .any(|known| word.eq_ignore_ascii_case(known))
+            || ends_inside_quotes(topic)
         {
             return None;
         }
-        Some((topic.trim(), unquoted(description.trim())?))
+        Some((topic.trim(), description.trim()))
     })
 }
 
-fn unquoted(text: &str) -> Option<&str> {
-    let inner = text.strip_prefix(QUOTES)?.strip_suffix(QUOTES)?;
-    Some(inner.trim())
+fn ends_inside_quotes(text: &str) -> bool {
+    text.matches(QUOTES).count() % 2 == 1
+}
+
+fn without_quotes(text: &str) -> &str {
+    text.strip_prefix(QUOTES)
+        .and_then(|text| text.strip_suffix(QUOTES))
+        .filter(|inner| !inner.contains(QUOTES))
+        .map_or(text, str::trim)
 }
 
 fn after_utf16_offset(text: &str, offset: usize) -> &str {
@@ -261,8 +267,11 @@ mod tests {
     }
 
     #[test]
-    fn a_quoted_description_is_split_from_the_topic() {
+    fn a_description_is_split_from_the_topic_with_or_without_quotes() {
         for text in [
+            "Bavaria trip description Trains and beds",
+            "Bavaria trip popisek Trains and beds",
+            r#""Bavaria trip" popisek Trains and beds"#,
             r#"Bavaria trip description "Trains and beds""#,
             r#""Bavaria trip" description "Trains and beds""#,
             r#""Bavaria trip"  Description  " Trains and beds ""#,
@@ -285,21 +294,35 @@ mod tests {
     #[test]
     fn a_description_keeps_its_own_lines_and_quotes() {
         assert_eq!(
-            wanted_fork("Film night description \"We watch \"Dune\"\nat eight\"").1,
-            Some("We watch \"Dune\"\nat eight".to_owned())
+            wanted_fork("Film night description \"Dune\"\nor \"Alien\"").1,
+            Some("\"Dune\"\nor \"Alien\"".to_owned())
         );
     }
 
     #[test]
-    fn a_topic_without_a_quoted_description_stays_whole() {
+    fn a_topic_without_a_description_stays_whole() {
         for text in [
             "Job description",
-            "Job description for the cook",
             r#"Watching "Dune""#,
             r#""Dune" or "Alien""#,
         ] {
             assert_eq!(wanted_fork(text), (text.to_owned(), None));
         }
+    }
+
+    #[test]
+    fn a_quoted_topic_may_contain_the_description_word() {
+        assert_eq!(
+            wanted_fork(r#""Job description ideas""#),
+            ("Job description ideas".to_owned(), None)
+        );
+        assert_eq!(
+            wanted_fork(r#""Job description ideas" description For the cook"#),
+            (
+                "Job description ideas".to_owned(),
+                Some("For the cook".to_owned())
+            )
+        );
     }
 
     #[test]
@@ -313,7 +336,7 @@ mod tests {
     #[test]
     fn a_description_without_a_topic_is_a_fork_without_a_topic() {
         for text in [
-            "\u{fffc} fork description \"Trains and beds\"",
+            "\u{fffc} fork description Trains and beds",
             "\u{fffc} fork \"\" description \"Trains and beds\"",
         ] {
             assert_eq!(

@@ -18,7 +18,7 @@ const PROFILE_PICTURE: &[u8] = include_bytes!("../assets/omni-avatar.png");
 const HELP: &str = "OMNI commands:\n\
     @OMNI help - list these commands\n\
     @OMNI fork [topic] - open a new group about the topic, named (topic) and this group's name\n\
-    @OMNI fork [topic] description \"[text]\" - the same, with the text as the new group's description (popisek works too)\n\
+    @OMNI fork [topic] description [text] - the same, with the text as the new group's description (popisek works too)\n\
     @OMNI list - list the open forks of this group with their links";
 
 const FORK_NEEDS_TOPIC: &str = "A fork needs a topic: @OMNI fork [topic]";
@@ -184,7 +184,7 @@ mod tests {
     fn help_lists_every_command() {
         assert!(HELP.contains("@OMNI help - "));
         assert!(HELP.contains("@OMNI fork [topic] - "));
-        assert!(HELP.contains("@OMNI fork [topic] description \"[text]\" - "));
+        assert!(HELP.contains("@OMNI fork [topic] description [text] - "));
         assert!(HELP.contains("popisek"));
         assert!(HELP.contains("@OMNI list - "));
     }
