@@ -8,6 +8,7 @@ OMNI is a Signal bot that forks a group conversation. A member writes `@OMNI for
 |---|---|
 | `@OMNI help` | Lists the commands. A bare mention and an unknown command get the same list. |
 | `@OMNI fork [topic]` | Opens a new group named `(topic)` and as much of this group's name as fits in Signal's 32 characters, with this group's picture and a link back. With `OMNI_FORK_PICTURES` on, a picture sent with the command is used instead. The member who asked becomes its admin, and the invite link is posted here. |
+| `@OMNI fork [topic] description [text]` | The same, with the text as the new group's description, above the link back. `popisek` works in place of `description`. Put a topic that itself contains one of these words in quotes: `@OMNI fork "Job description ideas"`. |
 | `@OMNI list` | Lists the open forks of this group with their invite links. |
 
 A fork cannot be forked again unless `OMNI_ALLOW_NESTED_FORKS` is on. Once an hour OMNI leaves every fork it is the last member of.

@@ -18,6 +18,7 @@ const PROFILE_PICTURE: &[u8] = include_bytes!("../assets/omni-avatar.png");
 const HELP: &str = "OMNI commands:\n\
     @OMNI help - list these commands\n\
     @OMNI fork [topic] - open a new group about the topic, named (topic) and this group's name\n\
+    @OMNI fork [topic] description [text] - the same, with the text as the new group's description (popisek works too)\n\
     @OMNI list - list the open forks of this group with their links";
 
 const FORK_NEEDS_TOPIC: &str = "A fork needs a topic: @OMNI fork [topic]";
@@ -88,12 +89,12 @@ impl Omni {
                 .daemon
                 .send_to_group(group_id, &format!("{word} is not a command.\n\n{HELP}")),
             Command::ForkWithoutTopic => self.daemon.send_to_group(group_id, FORK_NEEDS_TOPIC),
-            Command::Fork { .. }
+            Command::Fork(_)
                 if self.record.is_fork(group_id) && !self.settings.allow_nested_forks =>
             {
                 self.daemon.send_to_group(group_id, NESTED_FORK_REFUSAL)
             }
-            Command::Fork { topic } => self.fork(request, topic, now),
+            Command::Fork(wanted) => self.fork(request, wanted, now),
             Command::List => self.list(group_id),
         }
     }
@@ -110,6 +111,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+    use crate::command::WantedFork;
     use crate::fixture::{
         Line, MEMBER, NOW, ORIGIN_GROUP_ID, empty_record, envelope, failed, fork_record_file,
         forked_group_created, forked_group_link, group_id, group_message, methods, omni_with,
@@ -134,9 +136,10 @@ mod tests {
     }
 
     fn train_tickets() -> Command {
-        Command::Fork {
+        Command::Fork(WantedFork {
             topic: "Train tickets".to_owned(),
-        }
+            description: None,
+        })
     }
 
     fn record_where_this_group_is_a_fork() -> ForkRecord {
@@ -181,6 +184,8 @@ mod tests {
     fn help_lists_every_command() {
         assert!(HELP.contains("@OMNI help - "));
         assert!(HELP.contains("@OMNI fork [topic] - "));
+        assert!(HELP.contains("@OMNI fork [topic] description [text] - "));
+        assert!(HELP.contains("popisek"));
         assert!(HELP.contains("@OMNI list - "));
     }
 

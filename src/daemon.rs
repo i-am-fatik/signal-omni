@@ -231,7 +231,7 @@ mod tests {
     use serde_json::json;
 
     use super::Daemon;
-    use crate::command::{Command, Request};
+    use crate::command::{Command, Request, WantedFork};
     use crate::fixture::{Line, MEMBER, OMNI, failed, fake_daemon, group_id, group_message, sent};
 
     const SHORT_WAIT: Duration = Duration::from_millis(50);
@@ -253,9 +253,10 @@ mod tests {
         let request = Request::addressed_to(OMNI, envelope).unwrap();
         assert_eq!(
             request.command,
-            Command::Fork {
-                topic: "Bavaria trip".to_owned()
-            }
+            Command::Fork(WantedFork {
+                topic: "Bavaria trip".to_owned(),
+                description: None
+            })
         );
     }
 

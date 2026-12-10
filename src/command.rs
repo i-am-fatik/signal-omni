@@ -1,7 +1,12 @@
+use std::iter;
+
 use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::daemon::GroupId;
+
+const DESCRIPTION_WORDS: [&str; 2] = ["description", "popisek"];
+const QUOTES: [char; 6] = ['"', '“', '”', '„', '«', '»'];
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -55,10 +60,16 @@ pub struct Request {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
     Help,
-    Fork { topic: String },
+    Fork(WantedFork),
     ForkWithoutTopic,
     List,
     Unknown { word: String },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct WantedFork {
+    pub topic: String,
+    pub description: Option<String>,
 }
 
 impl Envelope {
@@ -98,19 +109,57 @@ impl Command {
     fn parse(text: &str) -> Self {
         let text = text.trim();
         let (word, rest) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
-        let topic = rest.trim();
         match word.to_lowercase().as_str() {
             "" | "help" => Self::Help,
-            "fork" if topic.is_empty() => Self::ForkWithoutTopic,
-            "fork" => Self::Fork {
-                topic: topic.to_owned(),
-            },
+            "fork" => WantedFork::parse(rest.trim()).map_or(Self::ForkWithoutTopic, Self::Fork),
             "list" => Self::List,
             _ => Self::Unknown {
                 word: word.to_owned(),
             },
         }
     }
+}
+
+impl WantedFork {
+    fn parse(text: &str) -> Option<Self> {
+        let (topic, description) = split_description(text).unwrap_or((text, ""));
+        let topic = without_quotes(topic);
+        let description = without_quotes(description);
+        (!topic.is_empty()).then(|| Self {
+            topic: topic.to_owned(),
+            description: (!description.is_empty()).then(|| description.to_owned()),
+        })
+    }
+}
+
+fn split_description(text: &str) -> Option<(&str, &str)> {
+    let word_starts = text
+        .char_indices()
+        .filter(|(_, character)| character.is_whitespace())
+        .map(|(index, space)| index + space.len_utf8());
+    iter::once(0).chain(word_starts).find_map(|start| {
+        let (topic, rest) = text.split_at(start);
+        let (word, description) = rest.split_once(char::is_whitespace)?;
+        if !DESCRIPTION_WORDS
+            .iter()
+            .any(|known| word.eq_ignore_ascii_case(known))
+            || ends_inside_quotes(topic)
+        {
+            return None;
+        }
+        Some((topic.trim(), description.trim()))
+    })
+}
+
+fn ends_inside_quotes(text: &str) -> bool {
+    text.matches(QUOTES).count() % 2 == 1
+}
+
+fn without_quotes(text: &str) -> &str {
+    text.strip_prefix(QUOTES)
+        .and_then(|text| text.strip_suffix(QUOTES))
+        .filter(|inner| !inner.contains(QUOTES))
+        .map_or(text, str::trim)
 }
 
 fn after_utf16_offset(text: &str, offset: usize) -> &str {
@@ -202,10 +251,99 @@ mod tests {
             .command;
         assert_eq!(
             command,
-            Command::Fork {
-                topic: "Bavaria trip".to_owned()
-            }
+            Command::Fork(WantedFork {
+                topic: "Bavaria trip".to_owned(),
+                description: None
+            })
         );
+    }
+
+    fn wanted_fork(text: &str) -> (String, Option<String>) {
+        let text = format!("\u{fffc} fork {text}");
+        match request(&text, &[(OMNI, 0)]).unwrap().command {
+            Command::Fork(wanted) => (wanted.topic, wanted.description),
+            other => panic!("{text} is {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_description_is_split_from_the_topic_with_or_without_quotes() {
+        for text in [
+            "Bavaria trip description Trains and beds",
+            "Bavaria trip popisek Trains and beds",
+            r#""Bavaria trip" popisek Trains and beds"#,
+            r#"Bavaria trip description "Trains and beds""#,
+            r#""Bavaria trip" description "Trains and beds""#,
+            r#""Bavaria trip"  Description  " Trains and beds ""#,
+            "„Bavaria trip“ description „Trains and beds“",
+            "„Bavaria trip“ popisek „Trains and beds“",
+            r#"Bavaria trip Popisek "Trains and beds""#,
+            "“Bavaria trip”\ndescription “Trains and beds”",
+        ] {
+            assert_eq!(
+                wanted_fork(text),
+                (
+                    "Bavaria trip".to_owned(),
+                    Some("Trains and beds".to_owned())
+                ),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_description_keeps_its_own_lines_and_quotes() {
+        assert_eq!(
+            wanted_fork("Film night description \"Dune\"\nor \"Alien\"").1,
+            Some("\"Dune\"\nor \"Alien\"".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_topic_without_a_description_stays_whole() {
+        for text in [
+            "Job description",
+            r#"Watching "Dune""#,
+            r#""Dune" or "Alien""#,
+        ] {
+            assert_eq!(wanted_fork(text), (text.to_owned(), None));
+        }
+    }
+
+    #[test]
+    fn a_quoted_topic_may_contain_the_description_word() {
+        assert_eq!(
+            wanted_fork(r#""Job description ideas""#),
+            ("Job description ideas".to_owned(), None)
+        );
+        assert_eq!(
+            wanted_fork(r#""Job description ideas" description For the cook"#),
+            (
+                "Job description ideas".to_owned(),
+                Some("For the cook".to_owned())
+            )
+        );
+    }
+
+    #[test]
+    fn an_empty_description_is_no_description() {
+        assert_eq!(
+            wanted_fork(r#"trip description """#),
+            ("trip".to_owned(), None)
+        );
+    }
+
+    #[test]
+    fn a_description_without_a_topic_is_a_fork_without_a_topic() {
+        for text in [
+            "\u{fffc} fork description Trains and beds",
+            "\u{fffc} fork \"\" description \"Trains and beds\"",
+        ] {
+            assert_eq!(
+                request(text, &[(OMNI, 0)]).unwrap().command,
+                Command::ForkWithoutTopic
+            );
+        }
     }
 
     #[test]
@@ -228,9 +366,10 @@ mod tests {
             .command;
         assert_eq!(
             command,
-            Command::Fork {
-                topic: "trip".to_owned()
-            }
+            Command::Fork(WantedFork {
+                topic: "trip".to_owned(),
+                description: None
+            })
         );
     }
 

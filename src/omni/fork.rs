@@ -1,7 +1,7 @@
 use anyhow::Result;
 
 use super::Omni;
-use crate::command::Request;
+use crate::command::{Request, WantedFork};
 use crate::daemon::{Group, GroupId, NewGroup};
 
 const GROUP_NAME_MAX_CHARS: usize = 32;
@@ -9,9 +9,15 @@ const GROUP_PICTURE_MAX_BYTES: u64 = 10 * 1024 * 1024;
 const NO_OPEN_FORKS: &str = "This group has no open forks.";
 
 impl Omni {
-    pub(super) fn fork(&mut self, request: &Request, topic: &str, now: u64) -> Result<()> {
-        let name = fork_name(topic, &request.group_name);
-        let announcement = match self.create_fork(&name, request, now) {
+    pub(super) fn fork(&mut self, request: &Request, wanted: &WantedFork, now: u64) -> Result<()> {
+        let name = fork_name(&wanted.topic, &request.group_name);
+        let created = self
+            .create_fork(&name, wanted.description.as_deref(), request)
+            .and_then(|fork| {
+                self.record.add(&fork, &request.group_id, now);
+                self.daemon.invite_link(&fork)
+            });
+        let announcement = match created {
             Ok(link) => format!("Forked into {name}: {link}"),
             Err(error) => {
                 eprintln!("fork into {name} failed: {error:#}");
@@ -47,7 +53,12 @@ impl Omni {
         self.daemon.send_to_group(origin, &reply)
     }
 
-    fn create_fork(&mut self, name: &str, request: &Request, now: u64) -> Result<String> {
+    fn create_fork(
+        &mut self,
+        name: &str,
+        description: Option<&str>,
+        request: &Request,
+    ) -> Result<GroupId> {
         let origin = &request.group_id;
         let origin_link = self.daemon.invite_link(origin).ok();
         let picture = request
@@ -63,14 +74,16 @@ impl Omni {
             None => self.daemon.group_avatar(origin),
         }
         .ok();
-        let fork = self.daemon.create_open_group(&NewGroup {
+        let pointer_back = pointer_back(&request.group_name, origin_link.as_deref());
+        self.daemon.create_open_group(&NewGroup {
             name,
-            description: &description(&request.group_name, origin_link.as_deref()),
+            description: &match description {
+                Some(description) => format!("{description}\n\n{pointer_back}"),
+                None => pointer_back,
+            },
             avatar: avatar.as_deref(),
             owner: request.requester,
-        })?;
-        self.record.add(&fork, origin, now);
-        self.daemon.invite_link(&fork)
+        })
     }
 }
 
@@ -81,7 +94,7 @@ fn fork_name(topic: &str, origin_name: &str) -> String {
     format!("{topic} {origin_name}").trim_end().to_owned()
 }
 
-fn description(origin_name: &str, origin_link: Option<&str>) -> String {
+fn pointer_back(origin_name: &str, origin_link: Option<&str>) -> String {
     match origin_link {
         Some(link) => format!("Forked from {origin_name}: {link}"),
         None => format!("Forked from {origin_name}"),
@@ -103,15 +116,20 @@ mod tests {
     use crate::fork_record::ForkRecord;
     use crate::omni::Settings;
 
-    fn fork_request() -> Request {
-        request(Command::Fork {
+    fn bavaria_trip(description: Option<&str>) -> WantedFork {
+        WantedFork {
             topic: "Bavaria trip".to_owned(),
-        })
+            description: description.map(str::to_owned),
+        }
     }
 
     fn forked(script: Vec<Line>) -> (Vec<(String, Value)>, ForkRecord) {
+        forked_as(bavaria_trip(None), script)
+    }
+
+    fn forked_as(wanted: WantedFork, script: Vec<Line>) -> (Vec<(String, Value)>, ForkRecord) {
         let (mut omni, fake) = omni_with(empty_record(), settings(), script);
-        omni.fork(&fork_request(), "Bavaria trip", NOW).unwrap();
+        omni.answer(&request(Command::Fork(wanted)), NOW).unwrap();
         (fake.calls(omni.daemon), omni.record)
     }
 
@@ -203,6 +221,24 @@ mod tests {
         assert_eq!(record.open_forks(), [(group_id(FORKED_GROUP_ID), NOW)]);
     }
 
+    #[test]
+    fn a_description_sent_with_the_fork_comes_before_the_pointer_back() {
+        let (calls, _) = forked_as(
+            bavaria_trip(Some("Trains and beds")),
+            vec![
+                origin_with_link(),
+                origin_without_avatar(),
+                forked_group_created(),
+                forked_group_link(),
+                sent(),
+            ],
+        );
+        assert_eq!(
+            params_of(&calls, "updateGroup")["description"],
+            format!("Trains and beds\n\nForked from Climbing crew: {ORIGIN_INVITE_LINK}")
+        );
+    }
+
     fn forked_with_picture(fork_pictures: bool, script: Vec<Line>) -> Vec<(String, Value)> {
         let settings = Settings {
             fork_pictures,
@@ -265,9 +301,9 @@ mod tests {
         let (mut omni, fake) = omni_with(empty_record(), settings, script);
         let request = Request {
             picture: Some(attachment),
-            ..fork_request()
+            ..request(Command::Fork(bavaria_trip(None)))
         };
-        omni.fork(&request, "Bavaria trip", NOW).unwrap();
+        omni.fork(&request, &bavaria_trip(None), NOW).unwrap();
         fake.calls(omni.daemon)
     }
 
