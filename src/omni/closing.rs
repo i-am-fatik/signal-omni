@@ -7,11 +7,13 @@ use super::Omni;
 use crate::daemon::{Group, GroupId};
 
 const CHECK_EVERY: Duration = Duration::from_hours(1);
-const IDLE_LIMIT: Duration = Duration::from_hours(7 * 24);
+const DAY: Duration = Duration::from_hours(24);
+const WARN_AFTER: Duration = Duration::from_hours(6 * 24);
+const CLOSE_AFTER_WARNING: Duration = DAY;
 const CLOSING_NOTICE: &str = "This fork was quiet for 7 days and is closed.";
 
-pub(super) fn check_due(last_check: Option<u64>, now: u64) -> bool {
-    last_check.is_none_or(|last| Duration::from_secs(now.saturating_sub(last)) > CHECK_EVERY)
+pub(super) fn check_due(last_check: u64, now: u64) -> bool {
+    time_since(last_check, now) > CHECK_EVERY
 }
 
 impl Omni {
@@ -26,14 +28,27 @@ impl Omni {
                 continue;
             };
             let others = members_other_than(self.settings.account, group);
-            let quiet_for = Duration::from_secs(now.saturating_sub(last_activity));
             if others.is_empty() {
                 self.leave(&fork);
-            } else if self.settings.close_idle_forks && quiet_for >= IDLE_LIMIT {
-                self.close(&fork, &others);
+            } else if self.settings.close_idle_forks {
+                let quiet_for = time_since(last_activity, now);
+                match self.record.warned_at(&fork) {
+                    Some(warned_at) if time_since(warned_at, now) >= CLOSE_AFTER_WARNING => {
+                        self.close(&fork, &others);
+                    }
+                    None if quiet_for >= WARN_AFTER => self.warn(&fork, quiet_for, now),
+                    _ => {}
+                }
             }
         }
         Ok(())
+    }
+
+    fn warn(&mut self, fork: &GroupId, quiet_for: Duration, now: u64) {
+        match self.daemon.send_to_group(fork, &closing_warning(quiet_for)) {
+            Ok(()) => self.record.mark_warned(fork, now),
+            Err(error) => eprintln!("warning a quiet fork failed: {error:#}"),
+        }
     }
 
     fn close(&mut self, fork: &GroupId, others: &[Uuid]) {
@@ -46,6 +61,17 @@ impl Omni {
         log_if_failed(self.daemon.leave_and_delete(fork));
         self.record.mark_closed(fork);
     }
+}
+
+fn time_since(earlier: u64, now: u64) -> Duration {
+    Duration::from_secs(now.saturating_sub(earlier))
+}
+
+fn closing_warning(quiet_for: Duration) -> String {
+    let days = quiet_for.as_secs() / DAY.as_secs();
+    format!(
+        "This fork was quiet for {days} days and closes tomorrow. Write anything to keep it open."
+    )
 }
 
 fn members_other_than(account: Uuid, group: &Group) -> Vec<Uuid> {
@@ -70,12 +96,12 @@ mod tests {
     use super::*;
     use crate::fixture::{
         FORKED_GROUP_ID, Line, MEMBER, NOW, OMNI, ORIGIN_GROUP_ID, OTHER_MEMBER, empty_record,
-        failed, group_id, listed_group, methods, omni_with, settings,
+        failed, group_id, listed_group, methods, omni_with, sent, settings,
     };
     use crate::fork_record::ForkRecord;
     use crate::omni::Settings;
 
-    const DAY: u64 = 24 * 60 * 60;
+    const DAY: u64 = super::DAY.as_secs();
 
     fn record_with(recorded: &[(&str, u64)]) -> ForkRecord {
         let mut record = empty_record();
@@ -83,6 +109,20 @@ mod tests {
             record.add(&group_id(fork), &group_id(ORIGIN_GROUP_ID), *last_activity);
         }
         record
+    }
+
+    fn record_warned_at(warned_at: u64) -> ForkRecord {
+        let mut record = record_with(&[(FORKED_GROUP_ID, warned_at - 6 * DAY)]);
+        record.mark_warned(&group_id(FORKED_GROUP_ID), warned_at);
+        record
+    }
+
+    fn fork_with_a_member() -> Line {
+        Line::Result(json!([listed_with_members(
+            FORKED_GROUP_ID,
+            true,
+            &[OMNI, MEMBER]
+        )]))
     }
 
     fn listed_with_members(group_id: &str, is_member: bool, members: &[Uuid]) -> Value {
@@ -117,10 +157,9 @@ mod tests {
     }
 
     #[test]
-    fn the_check_runs_at_start_and_then_hourly() {
-        assert!(check_due(None, NOW));
-        assert!(!check_due(Some(NOW), NOW + 59 * 60));
-        assert!(check_due(Some(NOW), NOW + 61 * 60));
+    fn the_check_runs_hourly() {
+        assert!(!check_due(NOW, NOW + 59 * 60));
+        assert!(check_due(NOW, NOW + 61 * 60));
     }
 
     #[test]
@@ -162,9 +201,9 @@ mod tests {
     }
 
     #[test]
-    fn a_fork_quiet_for_seven_days_is_closed() {
+    fn a_fork_quiet_for_a_day_after_the_warning_is_closed() {
         let (calls, record) = checked(
-            record_with(&[(FORKED_GROUP_ID, NOW - 7 * DAY)]),
+            record_warned_at(NOW - DAY),
             vec![
                 Line::Result(json!([listed_with_members(
                     FORKED_GROUP_ID,
@@ -229,32 +268,72 @@ mod tests {
     }
 
     #[test]
-    fn a_fork_quiet_for_six_days_is_kept() {
+    fn a_fork_quiet_for_less_than_six_days_is_left_alone() {
         let (calls, record) = checked(
-            record_with(&[(FORKED_GROUP_ID, NOW - 6 * DAY)]),
-            vec![Line::Result(json!([listed_with_members(
-                FORKED_GROUP_ID,
-                true,
-                &[OMNI, MEMBER]
-            )]))],
+            record_with(&[(FORKED_GROUP_ID, NOW - 6 * DAY + 1)]),
+            vec![fork_with_a_member()],
         );
         assert_eq!(methods(&calls), ["listGroups"]);
-        assert_eq!(
-            record.open_forks(),
-            [(group_id(FORKED_GROUP_ID), NOW - 6 * DAY)]
+        assert_eq!(record.warned_at(&group_id(FORKED_GROUP_ID)), None);
+    }
+
+    #[test]
+    fn a_fork_quiet_for_six_days_or_more_is_warned_and_stays_open() {
+        for days in [6, 30] {
+            let last_activity = NOW - days * DAY;
+            let (calls, record) = checked(
+                record_with(&[(FORKED_GROUP_ID, last_activity)]),
+                vec![fork_with_a_member(), sent()],
+            );
+            assert_eq!(
+                calls,
+                [
+                    listing(),
+                    (
+                        "send".to_owned(),
+                        json!({ "groupId": FORKED_GROUP_ID, "message": format!("This fork was quiet for {days} days and closes tomorrow. Write anything to keep it open.") })
+                    )
+                ]
+            );
+            let fork = group_id(FORKED_GROUP_ID);
+            assert_eq!(record.warned_at(&fork), Some(NOW));
+            assert_eq!(record.open_forks(), [(fork, last_activity)]);
+        }
+    }
+
+    #[test]
+    fn a_fork_is_warned_once_and_kept_for_the_day_after() {
+        let (calls, record) = checked(record_warned_at(NOW - DAY + 1), vec![fork_with_a_member()]);
+        assert_eq!(methods(&calls), ["listGroups"]);
+        assert_eq!(record.open_forks().len(), 1);
+    }
+
+    #[test]
+    fn a_message_after_the_warning_keeps_the_fork_open() {
+        let mut record = record_warned_at(NOW - DAY);
+        record.renew(&group_id(FORKED_GROUP_ID), NOW - 60);
+        let (calls, record) = checked(record, vec![fork_with_a_member()]);
+        assert_eq!(methods(&calls), ["listGroups"]);
+        assert_eq!(record.open_forks(), [(group_id(FORKED_GROUP_ID), NOW - 60)]);
+    }
+
+    #[test]
+    fn a_warning_that_cannot_be_sent_is_tried_again_at_the_next_check() {
+        let (calls, record) = checked(
+            record_with(&[(FORKED_GROUP_ID, NOW - 8 * DAY)]),
+            vec![fork_with_a_member(), failed()],
         );
+        assert_eq!(methods(&calls), ["listGroups", "send"]);
+        assert_eq!(record.warned_at(&group_id(FORKED_GROUP_ID)), None);
+        assert_eq!(record.open_forks().len(), 1);
     }
 
     #[test]
     fn a_refused_lock_out_still_leaves_and_forgets() {
         let (calls, record) = checked(
-            record_with(&[(FORKED_GROUP_ID, NOW - 8 * DAY)]),
+            record_warned_at(NOW - 2 * DAY),
             vec![
-                Line::Result(json!([listed_with_members(
-                    FORKED_GROUP_ID,
-                    true,
-                    &[OMNI, MEMBER]
-                )])),
+                fork_with_a_member(),
                 Line::Result(json!({ "timestamp": 1 })),
                 failed(),
                 Line::Result(json!({ "timestamp": 3 })),
