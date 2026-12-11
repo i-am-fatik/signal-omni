@@ -80,10 +80,15 @@ impl ForkRecord {
         self.entries.contains_key(group_id)
     }
 
-    pub fn is_open_fork_of(&self, group_id: &GroupId, origin: &GroupId) -> bool {
+    pub fn last_activity_in_open_fork_of(
+        &self,
+        origin: &GroupId,
+        group_id: &GroupId,
+    ) -> Option<u64> {
         self.entries
             .get(group_id)
-            .is_some_and(|entry| !entry.closed && entry.origin == *origin)
+            .filter(|entry| !entry.closed && entry.origin == *origin)
+            .map(|entry| entry.last_activity)
     }
 
     pub fn add(&mut self, fork: &GroupId, origin: &GroupId, now: u64) {
@@ -149,7 +154,13 @@ mod tests {
         record.mark_closed(&group_id("invented-second-fork-id"));
         let loaded = ForkRecord::load(&path).unwrap();
         assert_eq!(loaded.open_forks(), [(group_id(FORKED_GROUP_ID), 100)]);
-        assert!(loaded.is_open_fork_of(&group_id(FORKED_GROUP_ID), &group_id(ORIGIN_GROUP_ID)));
+        assert_eq!(
+            loaded.last_activity_in_open_fork_of(
+                &group_id(ORIGIN_GROUP_ID),
+                &group_id(FORKED_GROUP_ID)
+            ),
+            Some(100)
+        );
         assert!(loaded.is_fork(&group_id("invented-second-fork-id")));
     }
 

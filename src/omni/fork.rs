@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use anyhow::Result;
 
 use super::Omni;
@@ -6,6 +8,8 @@ use crate::daemon::{Group, GroupId, NewGroup};
 
 const GROUP_NAME_MAX_CHARS: usize = 32;
 const GROUP_PICTURE_MAX_BYTES: u64 = 10 * 1024 * 1024;
+const SECONDS_PER_HOUR: u64 = 60 * 60;
+const HOURS_PER_DAY: u64 = 24;
 const NO_OPEN_FORKS: &str = "This group has no open forks.";
 
 impl Omni {
@@ -21,21 +25,29 @@ impl Omni {
         self.daemon.send_to_group(&request.group_id, &announcement)
     }
 
-    pub(super) fn list(&mut self, origin: &GroupId) -> Result<()> {
-        let mut open_forks: Vec<Group> = self
+    pub(super) fn list(&mut self, origin: &GroupId, now: u64) -> Result<()> {
+        let mut open_forks: Vec<(Group, u64)> = self
             .daemon
             .groups()?
             .into_iter()
-            .filter(|group| group.is_member && self.record.is_open_fork_of(&group.id, origin))
+            .filter(|group| group.is_member)
+            .filter_map(|group| {
+                let last_activity = self
+                    .record
+                    .last_activity_in_open_fork_of(origin, &group.id)?;
+                Some((group, last_activity))
+            })
             .collect();
-        open_forks.sort_by(|first, second| first.name.cmp(&second.name));
+        open_forks.sort_by(|(first, _), (second, _)| first.name.cmp(&second.name));
         let lines: Vec<String> = open_forks
             .into_iter()
-            .map(|fork| {
+            .map(|(fork, last_activity)| {
                 let name = fork.name.unwrap_or_default();
+                let quiet_for = Duration::from_secs(now.saturating_sub(last_activity));
+                let last_active = last_active(quiet_for);
                 match fork.invite_link {
-                    Some(link) => format!("{name}: {link}"),
-                    None => name,
+                    Some(link) => format!("{name}, {last_active}: {link}"),
+                    None => format!("{name}, {last_active}"),
                 }
             })
             .collect();
@@ -86,6 +98,17 @@ fn description(origin_name: &str, origin_link: Option<&str>) -> String {
         Some(link) => format!("Forked from {origin_name}: {link}"),
         None => format!("Forked from {origin_name}"),
     }
+}
+
+fn last_active(quiet_for: Duration) -> String {
+    let hours = quiet_for.as_secs() / SECONDS_PER_HOUR;
+    let (count, unit) = match hours {
+        0 => return "active in the last hour".to_owned(),
+        1..HOURS_PER_DAY => (hours, "hour"),
+        _ => (hours / HOURS_PER_DAY, "day"),
+    };
+    let plural = if count == 1 { "" } else { "s" };
+    format!("last active {count} {unit}{plural} ago")
 }
 
 #[cfg(test)]
@@ -475,7 +498,7 @@ mod tests {
     fn listed(record: ForkRecord, groups: Vec<Value>) -> Vec<(String, Value)> {
         let script = vec![Line::Result(Value::Array(groups)), sent()];
         let (mut omni, fake) = omni_with(record, settings(), script);
-        omni.list(&group_id(ORIGIN_GROUP_ID)).unwrap();
+        omni.list(&group_id(ORIGIN_GROUP_ID), NOW).unwrap();
         fake.calls(omni.daemon)
     }
 
@@ -491,6 +514,14 @@ mod tests {
         ] {
             record.add(&group_id(fork), &group_id(ORIGIN_GROUP_ID), NOW);
         }
+        record.renew(
+            &group_id(FORKED_GROUP_ID),
+            NOW - 3 * HOURS_PER_DAY * SECONDS_PER_HOUR,
+        );
+        record.renew(
+            &group_id("invented-linkless-fork-id"),
+            NOW - 5 * SECONDS_PER_HOUR,
+        );
         record.mark_closed(&group_id("invented-closed-fork-id"));
         record.add(
             &group_id("invented-running-fork-id"),
@@ -547,11 +578,30 @@ mod tests {
                 (
                     "send".to_owned(),
                     json!({ "groupId": ORIGIN_GROUP_ID, "message": format!(
-                        "(Bavaria trip) Climbing crew: {FORKED_INVITE_LINK}\n(Gear list) Climbing crew\n(Train tickets) Climbing crew: {train_link}"
+                        "(Bavaria trip) Climbing crew, last active 3 days ago: {FORKED_INVITE_LINK}\n(Gear list) Climbing crew, last active 5 hours ago\n(Train tickets) Climbing crew, active in the last hour: {train_link}"
                     ) })
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn the_last_activity_is_told_in_whole_hours_then_whole_days() {
+        let minute = 60;
+        let hour = SECONDS_PER_HOUR;
+        let day = HOURS_PER_DAY * hour;
+        for (quiet_for, told) in [
+            (0, "active in the last hour"),
+            (59 * minute, "active in the last hour"),
+            (hour, "last active 1 hour ago"),
+            (2 * hour, "last active 2 hours ago"),
+            (day - minute, "last active 23 hours ago"),
+            (day, "last active 1 day ago"),
+            (2 * day - minute, "last active 1 day ago"),
+            (12 * day, "last active 12 days ago"),
+        ] {
+            assert_eq!(last_active(Duration::from_secs(quiet_for)), told);
+        }
     }
 
     #[test]
