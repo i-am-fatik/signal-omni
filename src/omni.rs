@@ -18,7 +18,7 @@ const PROFILE_PICTURE: &[u8] = include_bytes!("../assets/omni-avatar.png");
 const HELP: &str = "OMNI commands:\n\
     @OMNI help - list these commands\n\
     @OMNI fork [topic] - open a new group about the topic, named (topic) and this group's name\n\
-    @OMNI list - list the open forks of this group with their links";
+    @OMNI list - list the open forks of this group with their last activity and links";
 
 const FORK_NEEDS_TOPIC: &str = "A fork needs a topic: @OMNI fork [topic]";
 
@@ -94,7 +94,7 @@ impl Omni {
                 self.daemon.send_to_group(group_id, NESTED_FORK_REFUSAL)
             }
             Command::Fork { topic } => self.fork(request, topic, now),
-            Command::List => self.list(group_id),
+            Command::List => self.list(group_id, now),
         }
     }
 }
