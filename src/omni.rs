@@ -53,11 +53,11 @@ impl Omni {
         if let Err(error) = self.daemon.update_profile(PROFILE_NAME, PROFILE_PICTURE) {
             eprintln!("setting the profile failed: {error:#}");
         }
-        let mut last_check = None;
+        let mut last_check = unix_now();
         loop {
             let now = unix_now();
             if closing::check_due(last_check, now) {
-                last_check = Some(now);
+                last_check = now;
                 if let Err(error) = self.close_finished_forks(now) {
                     eprintln!("checking the forks failed: {error:#}");
                 }

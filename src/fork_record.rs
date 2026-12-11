@@ -21,6 +21,8 @@ struct Entry {
     origin: GroupId,
     last_activity: u64,
     closed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    warned_at: Option<u64>,
 }
 
 fn names_no_origin(stored: &Value) -> bool {
@@ -91,6 +93,7 @@ impl ForkRecord {
             origin: origin.clone(),
             last_activity: now,
             closed: false,
+            warned_at: None,
         };
         self.entries.insert(fork.clone(), entry);
         self.save();
@@ -99,6 +102,18 @@ impl ForkRecord {
     pub fn renew(&mut self, group_id: &GroupId, now: u64) {
         if let Some(entry) = self.entries.get_mut(group_id).filter(|entry| !entry.closed) {
             entry.last_activity = now;
+            entry.warned_at = None;
+            self.save();
+        }
+    }
+
+    pub fn warned_at(&self, group_id: &GroupId) -> Option<u64> {
+        self.entries.get(group_id)?.warned_at
+    }
+
+    pub fn mark_warned(&mut self, group_id: &GroupId, now: u64) {
+        if let Some(entry) = self.entries.get_mut(group_id) {
+            entry.warned_at = Some(now);
             self.save();
         }
     }
@@ -168,6 +183,21 @@ mod tests {
         record.renew(&group_id(ORIGIN_GROUP_ID), 300);
         assert_eq!(record.open_forks(), [(group_id(FORKED_GROUP_ID), 300)]);
         assert!(!record.is_fork(&group_id(ORIGIN_GROUP_ID)));
+    }
+
+    #[test]
+    fn a_warning_is_remembered_after_a_restart_until_the_next_message() {
+        let path = fork_record_file();
+        let fork = group_id(FORKED_GROUP_ID);
+        let mut record = ForkRecord::load(&path).unwrap();
+        record.add(&fork, &group_id(ORIGIN_GROUP_ID), 100);
+        assert_eq!(record.warned_at(&fork), None);
+        record.mark_warned(&fork, 200);
+        let mut restarted = ForkRecord::load(&path).unwrap();
+        assert_eq!(restarted.warned_at(&fork), Some(200));
+        assert_eq!(restarted.open_forks(), [(fork.clone(), 100)]);
+        restarted.renew(&fork, 300);
+        assert_eq!(restarted.warned_at(&fork), None);
     }
 
     #[test]
